@@ -545,6 +545,53 @@ class RustdeskImpl {
         () => js.context.callMethod('setByName', ['input_string', value]));
   }
 
+  void sessionHandleFlutterKeyEventSync(
+      {required UuidValue sessionId,
+      required String character,
+      required int usbHid,
+      required int lockModes,
+      required bool downOrUp,
+      dynamic hint}) {
+    js.context.callMethod('setByName', [
+      'flutter_key_event',
+      jsonEncode({
+        'name': character,
+        'usb_hid': usbHid,
+        'lock_modes': lockModes,
+        if (downOrUp) 'down': 'true',
+      })
+    ]);
+  }
+
+  void sessionInputKeySync(
+      {required UuidValue sessionId,
+      required String name,
+      required bool down,
+      required bool press,
+      required bool alt,
+      required bool ctrl,
+      required bool shift,
+      required bool command,
+      dynamic hint}) {
+    js.context.callMethod('setByName', [
+      'input_key',
+      jsonEncode({
+        'name': name,
+        if (down) 'down': 'true',
+        if (press) 'press': 'true',
+        if (alt) 'alt': 'true',
+        if (ctrl) 'ctrl': 'true',
+        if (shift) 'shift': 'true',
+        if (command) 'command': 'true'
+      })
+    ]);
+  }
+
+  void sessionInputStringSync(
+      {required UuidValue sessionId, required String value, dynamic hint}) {
+    js.context.callMethod('setByName', ['input_string', value]);
+  }
+
   Future<void> sessionSendChat(
       {required UuidValue sessionId, required String text, dynamic hint}) {
     return Future(
@@ -1373,6 +1420,11 @@ class RustdeskImpl {
       {required UuidValue sessionId, required String msg, dynamic hint}) {
     return Future(
         () => js.context.callMethod('setByName', ['send_mouse', msg]));
+  }
+
+  void sessionSendMouseSync(
+      {required UuidValue sessionId, required String msg, dynamic hint}) {
+    js.context.callMethod('setByName', ['send_mouse', msg]);
   }
 
   Future<void> sessionRestartRemoteDevice(

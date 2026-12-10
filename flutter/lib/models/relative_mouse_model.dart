@@ -738,7 +738,7 @@ class RelativeMouseModel {
     if (isViewCamera()) return false;
 
     try {
-      await bind.sessionSendMouse(
+      bind.sessionSendMouseSync(
         sessionId: sessionId,
         msg: json.encode(modify(msg)),
       );

@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart';
-
 import '../../../models/model.dart';
 import '../../../models/platform_model.dart';
 import 'layout.dart';
@@ -17,17 +15,10 @@ class SoftKeySender {
     required this.onText,
   });
 
-  /// Sends to the session of [ffi].
-  ///
-  /// FFI calls are async and run on a Rust thread pool, so two calls made in
-  /// the same frame can arrive out of order. Every event is chained on one
-  /// future so Shift down → key → Shift up reach the host in that order.
+  /// Sends to the session of [ffi]. The calls are synchronous: each event is
+  /// handed to the session before the next one, so Shift down → key → Shift up
+  /// reach the host in that order without a queue.
   factory SoftKeySender.forSession(FFI ffi) {
-    Future<void> queue = Future.value();
-    // A failed call must not stop every later key from being sent.
-    void enqueue(Future<void> Function() call) => queue = queue
-        .then((_) => call())
-        .catchError((Object e) => debugPrint('soft keyboard: send failed: $e'));
     final input = ffi.inputModel;
     return SoftKeySender(
       allowed: () =>
@@ -39,35 +30,31 @@ class SoftKeySender {
       // named keys it understands instead.
       mapMode: !ffi.ffiModel.isPeerAndroid,
       onKey: (hid, down) {
-        final sessionId = ffi.sessionId;
         if (!ffi.ffiModel.isPeerAndroid) {
-          enqueue(() => bind.sessionHandleFlutterKeyEvent(
-              sessionId: sessionId,
+          bind.sessionHandleFlutterKeyEventSync(
+              sessionId: ffi.sessionId,
               character: '',
               usbHid: hid,
               // No lock bits: the host turns Caps Lock off and the on-screen
               // Shift decides the case.
               lockModes: 0,
-              downOrUp: down));
+              downOrUp: down);
           return;
         }
         final name = _legacyNames[hid];
         if (name == null) return;
-        enqueue(() => bind.sessionInputKey(
-            sessionId: sessionId,
+        bind.sessionInputKeySync(
+            sessionId: ffi.sessionId,
             name: name,
             down: down,
             press: false,
             alt: false,
             ctrl: false,
             shift: false,
-            command: false));
+            command: false);
       },
-      onText: (text) {
-        final sessionId = ffi.sessionId;
-        enqueue(
-            () => bind.sessionInputString(sessionId: sessionId, value: text));
-      },
+      onText: (text) =>
+          bind.sessionInputStringSync(sessionId: ffi.sessionId, value: text),
     );
   }
 

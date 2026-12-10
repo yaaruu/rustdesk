@@ -1272,7 +1272,7 @@ class InputModel {
   void newKeyboardMode(
       String character, int usbHid, bool down, bool iosCapsLock) {
     final lockModes = _buildLockModes(iosCapsLock);
-    bind.sessionHandleFlutterKeyEvent(
+    bind.sessionHandleFlutterKeyEventSync(
         sessionId: sessionId,
         character: character,
         usbHid: usbHid,
@@ -1373,7 +1373,7 @@ class InputModel {
   void inputKey(String name, {bool? down, bool? press}) {
     if (!keyboardPerm) return;
     if (isViewCamera) return;
-    bind.sessionInputKey(
+    bind.sessionInputKeySync(
         sessionId: sessionId,
         name: name,
         down: down ?? false,
@@ -1385,7 +1385,7 @@ class InputModel {
   }
 
   /// Send a key chord (hold [modifiers], tap [key], release [modifiers]).
-  /// Awaits each FFI call in sequence so events reach the host in order.
+  /// Synchronous FFI calls, so events reach the host in order.
   Future<void> sendKeyChord(
     List<PhysicalKeyboardKey> modifiers,
     PhysicalKeyboardKey key,
@@ -1396,7 +1396,7 @@ class InputModel {
       try {
         for (final mod in modifiers) {
           final hid = mod.usbHidUsage & 0xFFFF;
-          await bind.sessionHandleFlutterKeyEvent(
+          bind.sessionHandleFlutterKeyEventSync(
             sessionId: sessionId,
             character: '',
             usbHid: hid,
@@ -1406,14 +1406,14 @@ class InputModel {
           pressed.add(hid);
         }
         final keyHid = key.usbHidUsage & 0xFFFF;
-        await bind.sessionHandleFlutterKeyEvent(
+        bind.sessionHandleFlutterKeyEventSync(
           sessionId: sessionId,
           character: '',
           usbHid: keyHid,
           lockModes: 0,
           downOrUp: true,
         );
-        await bind.sessionHandleFlutterKeyEvent(
+        bind.sessionHandleFlutterKeyEventSync(
           sessionId: sessionId,
           character: '',
           usbHid: keyHid,
@@ -1422,7 +1422,7 @@ class InputModel {
         );
       } finally {
         for (final hid in pressed.reversed) {
-          await bind.sessionHandleFlutterKeyEvent(
+          bind.sessionHandleFlutterKeyEventSync(
             sessionId: sessionId,
             character: '',
             usbHid: hid,
@@ -1435,7 +1435,7 @@ class InputModel {
     }
     final name = physicalKeyMap[key.usbHidUsage];
     if (name == null) return;
-    await bind.sessionInputKey(
+    bind.sessionInputKeySync(
       sessionId: sessionId,
       name: name,
       down: false,
@@ -1514,7 +1514,7 @@ class InputModel {
   /// Send scroll event with scroll distance [y].
   Future<void> scroll(int y) async {
     if (isViewCamera) return;
-    await bind.sessionSendMouse(
+    bind.sessionSendMouseSync(
         sessionId: sessionId,
         msg: json
             .encode(modify({'id': id, 'type': 'wheel', 'y': y.toString()})));
@@ -1524,7 +1524,7 @@ class InputModel {
   Future<void> scrollXY(int x, int y) async {
     if (isViewOnly || isViewCamera) return;
     if (x == 0 && y == 0) return;
-    await bind.sessionSendMouse(
+    bind.sessionSendMouseSync(
         sessionId: sessionId,
         msg: json.encode(modify({
           'id': id,
@@ -1553,7 +1553,7 @@ class InputModel {
   /// Used for side button releases that must go through even if permissions
   /// changed after the matching down was sent.
   Future<void> _sendMouseUnchecked(String type, MouseButtons button) async {
-    await bind.sessionSendMouse(
+    bind.sessionSendMouseSync(
         sessionId: sessionId,
         msg: json.encode(modify({'type': type, 'buttons': button.value})));
   }
@@ -1599,7 +1599,7 @@ class InputModel {
     if (isViewCamera) return;
     var x2 = x.toInt();
     var y2 = y.toInt();
-    await bind.sessionSendMouse(
+    bind.sessionSendMouseSync(
         sessionId: sessionId,
         msg: json.encode(modify({'x': '$x2', 'y': '$y2'})));
   }
@@ -1622,7 +1622,7 @@ class InputModel {
     _mobileDeltaRemainderX -= x;
     _mobileDeltaRemainderY -= y;
     if (x == 0 && y == 0) return;
-    await bind.sessionSendMouse(
+    bind.sessionSendMouseSync(
         sessionId: sessionId,
         msg: json.encode(modify({
           'type': 'move_relative',
@@ -1681,7 +1681,7 @@ class InputModel {
     ];
 
     for (final key in modifiersToRelease) {
-      bind.sessionInputKey(
+      bind.sessionInputKeySync(
         sessionId: sessionId,
         name: key,
         down: false,
@@ -1809,7 +1809,7 @@ class InputModel {
             Offset(x.toDouble(), y.toDouble()));
       } else {
         if (isViewCamera) return;
-        bind.sessionSendMouse(
+        bind.sessionSendMouseSync(
             sessionId: sessionId,
             msg: '{"type": "trackpad", "x": "$x", "y": "$y"}');
       }
@@ -1866,7 +1866,7 @@ class InputModel {
         return;
       }
 
-      bind.sessionSendMouse(
+      bind.sessionSendMouseSync(
           sessionId: sessionId,
           msg: '{"type": "trackpad", "x": "$dx", "y": "$dy"}');
       _scheduleFling(x, y, delay);
@@ -2134,7 +2134,7 @@ class InputModel {
       } else if (dy < 0) {
         dy = accel;
       }
-      bind.sessionSendMouse(
+      bind.sessionSendMouseSync(
           sessionId: sessionId,
           msg: '{"type": "wheel", "x": "$dx", "y": "$dy"}');
     }
@@ -2349,7 +2349,7 @@ class InputModel {
     final evtToPeer = processEventToPeer(evt, offset,
         onExit: onExit, moveCanvas: moveCanvas, edgeScroll: edgeScroll);
     if (evtToPeer != null) {
-      bind.sessionSendMouse(
+      bind.sessionSendMouseSync(
           sessionId: sessionId, msg: json.encode(modify(evtToPeer)));
     }
     return evtToPeer;
