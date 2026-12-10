@@ -148,7 +148,6 @@ class KeySpec {
   final bool shift;
   final double flex;
   final bool repeat;
-  final String? hint;
   final KeyPage? page;
 
   const KeySpec({
@@ -159,7 +158,6 @@ class KeySpec {
     this.shift = false,
     this.flex = 1.0,
     this.repeat = false,
-    this.hint,
     this.page,
   });
 
@@ -167,7 +165,6 @@ class KeySpec {
     String ch, {
     String? label,
     double flex = 1.0,
-    String? hint,
   }) {
     final stroke = strokeFor(ch);
     return KeySpec(
@@ -177,7 +174,6 @@ class KeySpec {
       hid: stroke.hid,
       shift: stroke.shift,
       flex: flex,
-      hint: hint,
     );
   }
 
@@ -189,7 +185,6 @@ class KeySpec {
   })  : kind = KeyKind.action,
         text = null,
         shift = false,
-        hint = null,
         page = null;
 
   const KeySpec.modifier(
@@ -200,7 +195,6 @@ class KeySpec {
         text = null,
         shift = false,
         repeat = false,
-        hint = null,
         page = null;
 
   const KeySpec.shiftKey({
@@ -211,7 +205,6 @@ class KeySpec {
         hid = Hid.shiftLeft,
         shift = false,
         repeat = false,
-        hint = null,
         page = null;
 
   const KeySpec.page(
@@ -223,7 +216,6 @@ class KeySpec {
         hid = 0,
         shift = false,
         repeat = false,
-        hint = null,
         page = target;
 }
 
@@ -292,46 +284,8 @@ KeyStroke strokeFor(String ch) {
   return _symbolStrokes[ch] ?? const KeyStroke(0);
 }
 
-/// Long-press characters of the owner's LineageOS AOSP keyboard.
-const Map<String, String> _longPress = {
-  'q': '1',
-  'w': '2',
-  'e': '3',
-  'r': '4',
-  't': '5',
-  'y': '6',
-  'u': '7',
-  'i': '8',
-  'o': '9',
-  'p': '0',
-  'a': '@',
-  's': '#',
-  'd': r'$',
-  'f': '%',
-  'g': '&',
-  'h': '-',
-  'j': '+',
-  'k': '(',
-  'l': ')',
-  'z': '*',
-  'x': '"',
-  'c': "'",
-  'v': ':',
-  'b': ';',
-  'n': '!',
-  'm': '?',
-};
-
-/// Long-press alternate for a letter key (Gboard-style), null if none.
-String? longPressFor(String letter) => _longPress[letter.toLowerCase()];
-
-KeySpec _letter(String ch) => KeySpec.char(ch, hint: longPressFor(ch));
-
 List<KeySpec> _chars(List<String> chars) =>
     List<KeySpec>.unmodifiable(chars.map(KeySpec.char));
-
-List<KeySpec> _letters(List<String> letters) =>
-    List<KeySpec>.unmodifiable(letters.map(_letter));
 
 const KeySpec _backspaceKey =
     KeySpec.action('⌫', Hid.backspace, flex: 1.5, repeat: true);
@@ -342,16 +296,16 @@ final List<KeySpec> _numberRowKeys =
 
 final List<KeyRow> _lettersRows = List<KeyRow>.unmodifiable([
   KeyRow(_numberRowKeys),
-  KeyRow(_letters(const ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'])),
+  KeyRow(_chars(const ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'])),
   KeyRow(
-    _letters(const ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l']),
+    _chars(const ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l']),
     padLeft: 0.5,
     padRight: 0.5,
   ),
   KeyRow(
     List<KeySpec>.unmodifiable([
       const KeySpec.shiftKey(flex: 1.5),
-      ..._letters(const ['z', 'x', 'c', 'v', 'b', 'n', 'm']),
+      ..._chars(const ['z', 'x', 'c', 'v', 'b', 'n', 'm']),
       _backspaceKey,
     ]),
   ),

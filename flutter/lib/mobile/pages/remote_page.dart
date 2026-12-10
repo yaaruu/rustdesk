@@ -131,6 +131,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             id: widget.id, key: _kOptionPhoneKeyboard) ==
         'Y';
     gFFI.ffiModel.updateEventListener(sessionId, widget.id);
+    // The app keyboard sits below the remote view: the canvas fits above it.
+    gFFI.canvasModel.reservedBottomHeight =
+        (mq) => _showSoftKeyboard ? SoftKeyboard.heightFor(mq) : 0;
     gFFI.start(
       widget.id,
       loginMethod: widget.loginMethod,
@@ -196,6 +199,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Future<void> dispose() async {
     HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
+    gFFI.canvasModel.reservedBottomHeight = null;
     // gFFI is reused by the next session: release the mouse lock here, not in
     // gFFI.close(), whose relative-mouse cleanup only runs once per FFI.
     if (inputModel.relativeMouseMode.value) inputModel.setMouseLock(false);
@@ -360,14 +364,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     _timer?.cancel();
     if (!_phoneKeyboard) {
       _hidePhoneKeyboard();
-      setState(() => _showSoftKeyboard = true);
+      _setSoftKeyboardVisible(true);
       return;
     }
     gFFI.invokeMethod("enable_soft_keyboard", true);
-    setState(() {
-      _showSoftKeyboard = false;
-      _showEdit = false;
-    });
+    _setSoftKeyboardVisible(false);
+    setState(() => _showEdit = false);
     _timer = Timer(kMobileDelaySoftKeyboard, () {
       // show now, and sleep a while to requestFocus to
       // make sure edit ready, so that keyboard won't show/hide/show/hide happen
@@ -379,6 +381,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         _mobileFocusNode.requestFocus();
       });
     });
+  }
+
+  void _setSoftKeyboardVisible(bool visible) {
+    if (_showSoftKeyboard == visible) return;
+    setState(() => _showSoftKeyboard = visible);
+    gFFI.canvasModel.updateViewStyle();
   }
 
   void _hidePhoneKeyboard() {
@@ -506,7 +514,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             if (_showSoftKeyboard)
               SoftKeyboard(
                 sender: _softKeySender,
-                onHide: () => setState(() => _showSoftKeyboard = false),
+                onHide: () => _setSoftKeyboardVisible(false),
                 onPhoneKeyboard: () => _setPhoneKeyboard(true),
               ),
           ])),
@@ -587,12 +595,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                 onPressed: () => setState(
                                     () => _showGestureHelp = !_showGestureHelp),
                               ),
-                              // Mouse lock, offered once a physical mouse was used
-                              // (and kept while locked: a touch clears isPhysicalMouse).
+                              // Mouse lock: relative movement for games. Touch
+                              // trackpad (mouse mode) or a physical mouse.
                               if (isAndroid &&
-                                  (inputModel.isPhysicalMouse.value ||
-                                      inputModel.relativeMouseMode.value) &&
-                                  inputModel.isRelativeMouseModeSupported)
+                                  inputModel.isRelativeMouseModeSupported &&
+                                  (!gFFI.ffiModel.touchMode ||
+                                      inputModel.isPhysicalMouse.value ||
+                                      inputModel.relativeMouseMode.value))
                                 IconButton(
                                   color: Colors.white,
                                   icon: Icon(inputModel.relativeMouseMode.value

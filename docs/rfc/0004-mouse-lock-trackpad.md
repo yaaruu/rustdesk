@@ -17,7 +17,7 @@ Android lets an app take the mouse: `View.requestPointerCapture()`. While captur
   - Buttons go as `onMouseButton {buttons, down}`, one per changed button (Flutter button bits), after any pending movement. Wheel goes as `onMouseWheel {dx, dy}` (±1 per notch, the direction convention of `InputModel`'s wheel path).
   - `Activity.onPointerCaptureChanged(false)` while locked: buttons still down are released, then `onCaptureLost`.
 - `RelativeMouseModel`: the native path is enabled on Android when `setRelativeMouseMode(true, capturePointer: true)` is called (`InputModel.setMouseLock`). Without `capturePointer`, mobile relative mode still serves the virtual joystick as upstream. Capture lost → relative mode off, toast "Mouse released".
-- UI: a lock button in the session bar, shown once a physical mouse was used (`isPhysicalMouse`). Back can't be captured: while locked it releases the lock instead of closing the session. The desktop exit shortcut (Ctrl+Alt on Windows hosts) still works.
+- UI: a lock button in the session bar, in mouse (trackpad) mode or once a physical mouse was used. Without a physical mouse the lock needs no capture: one-finger trackpad drags are sent as relative movement (scaled to remote pixels), so a game's camera turns; taps still click. Back releases the lock instead of closing the session. The desktop exit shortcut (Ctrl+Alt on Windows hosts) still works.
 
 ## Part B: trackpad gestures and acceleration
 

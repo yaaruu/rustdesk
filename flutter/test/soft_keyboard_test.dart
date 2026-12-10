@@ -77,14 +77,28 @@ Future<void> _tap(WidgetTester tester, Offset at) async {
 }
 
 void main() {
-  testWidgets('character is sent once, when the finger lifts', (tester) async {
+  testWidgets('character goes down on touch and up on lift', (tester) async {
     final h = _Harness();
     await h.pump(tester);
     final g = await tester.startGesture(_letter('a'));
-    await tester.pump();
-    expect(h.events, isEmpty);
+    await tester.pump(const Duration(milliseconds: 500));
+    // Held, not repeated or released: games see the key as held.
+    expect(h.events, ['+4']);
     await g.up();
     expect(h.events, ['+4', '-4']);
+  });
+
+  testWidgets('two letters held together (W+A) stay down together',
+      (tester) async {
+    final h = _Harness();
+    await h.pump(tester);
+    final w = await tester.startGesture(_letter('w'), pointer: 1);
+    final a = await tester.startGesture(_letter('a'), pointer: 2);
+    await tester.pump();
+    expect(h.events, ['+1a', '+4']);
+    await w.up();
+    await a.up();
+    expect(h.events, ['+1a', '+4', '-1a', '-4']);
   });
 
   testWidgets('shift once wraps the next letter only', (tester) async {
@@ -110,24 +124,17 @@ void main() {
     expect(h.events.last, '-e1');
   });
 
-  testWidgets('long-press types the symbol hint', (tester) async {
+  testWidgets('symbol needing Shift holds Shift while held', (tester) async {
     final h = _Harness();
     await h.pump(tester);
-    final g = await tester.startGesture(_letter('a'));
-    await tester.pump(const Duration(milliseconds: 400));
-    await g.up();
-    // '@' = Shift + 2 on a US keyboard.
-    expect(h.events, ['+e1', '+1f', '-1f', '-e1']);
-  });
-
-  testWidgets('sliding to another key types that key', (tester) async {
-    final h = _Harness();
-    await h.pump(tester);
-    final g = await tester.startGesture(_letter('q'));
-    await g.moveTo(_letter('w'));
+    await _tap(tester, _symbols);
+    // Symbols page: 4 rows share the 5-row height; '!' is 6.5 units in.
+    final g = await tester.startGesture(
+        Offset(7 * _unit, _h - _kbH + _barH + 2.5 * _rowH * 5 / 4));
     await tester.pump();
+    expect(h.events, ['+e1', '+1e']);
     await g.up();
-    expect(h.events, ['+1a', '-1a']);
+    expect(h.events, ['+e1', '+1e', '-1e', '-e1']);
   });
 
   testWidgets('ctrl once applies to the next key only', (tester) async {

@@ -64,6 +64,9 @@ class SoftKeySender {
   final void Function(String text) onText;
   final Set<int> _down = {};
 
+  /// Held characters whose Shift was added by [charDown].
+  int _shiftAdds = 0;
+
   bool isDown(int hid) => _down.contains(hid);
 
   /// Presses [hid]. Pressing a key that is already down sends another
@@ -84,31 +87,53 @@ class SoftKeySender {
     up(hid);
   }
 
-  /// Types one character. [upper] asks for the shifted letter.
-  void typeChar(String ch, {bool upper = false}) {
-    if (!allowed()) return;
+  /// Presses one character; the key stays down until [charUp], so games that
+  /// poll key state see it and holding a letter holds the key. [upper] asks
+  /// for the shifted letter. Returns null when nothing stays down (characters
+  /// with no US key are typed as text at once).
+  CharPress? charDown(String ch, {bool upper = false}) {
+    if (!allowed()) return null;
     final stroke = strokeFor(ch);
     if (stroke.hid == 0 || !mapMode) {
       onText(upper ? ch.toUpperCase() : ch);
-      return;
+      return null;
     }
     final wantShift = stroke.shift || upper;
     final shiftHeld = _down.contains(Hid.shiftLeft);
-    if (wantShift == shiftHeld) {
-      tap(stroke.hid);
-    } else if (wantShift) {
+    var shift = _ShiftChange.none;
+    if (wantShift && !shiftHeld) {
       down(Hid.shiftLeft);
-      tap(stroke.hid);
+      shift = _ShiftChange.added;
+      _shiftAdds++;
+    } else if (wantShift && _shiftAdds > 0) {
+      // Another held character added Shift; share it.
+      shift = _ShiftChange.added;
+      _shiftAdds++;
+    } else if (!wantShift && shiftHeld) {
       up(Hid.shiftLeft);
-    } else {
-      up(Hid.shiftLeft);
-      tap(stroke.hid);
-      down(Hid.shiftLeft);
+      shift = _ShiftChange.removed;
+    }
+    down(stroke.hid);
+    return CharPress._(stroke.hid, shift);
+  }
+
+  /// Releases a character from [charDown] and undoes its Shift change.
+  /// [keyUp] false leaves the key down (another finger still holds it).
+  void charUp(CharPress p, {bool keyUp = true}) {
+    if (keyUp) up(p.hid);
+    switch (p._shift) {
+      case _ShiftChange.added:
+        if (--_shiftAdds == 0) up(Hid.shiftLeft);
+      case _ShiftChange.removed:
+        down(Hid.shiftLeft);
+      case _ShiftChange.none:
+        break;
     }
   }
 
   /// Releases every key still down on the remote device.
   void releaseAll() {
+    _shiftAdds = 0;
     for (final hid in _down.toList()) {
       up(hid);
     }
@@ -131,4 +156,13 @@ class SoftKeySender {
     Hid.arrowRight: 'VK_RIGHT',
     Hid.arrowDown: 'VK_DOWN',
   };
+}
+
+enum _ShiftChange { none, added, removed }
+
+/// A character key held down by [SoftKeySender.charDown].
+class CharPress {
+  CharPress._(this.hid, this._shift);
+  final int hid;
+  final _ShiftChange _shift;
 }

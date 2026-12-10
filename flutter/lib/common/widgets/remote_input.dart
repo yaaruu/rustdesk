@@ -449,9 +449,12 @@ class _RawTouchGestureDetectorRegionState
       final gain = trackpadGain(speed, inputModel.trackpadSensitivity);
       delta = delta * gain;
     }
-    // In relative mouse mode, send delta directly without position tracking.
+    // In relative mouse mode, send delta directly without position tracking,
+    // in remote pixels so a drag turns as far as it would move the cursor.
     if (inputModel.relativeMouseMode.value) {
-      await inputModel.sendMobileRelativeMouseMove(delta.dx, delta.dy);
+      final scale = ffi.canvasModel.scale;
+      await inputModel.sendMobileRelativeMouseMove(
+          delta.dx / scale, delta.dy / scale);
     } else {
       await ffi.cursorModel.updatePan(delta, d.localPosition, handleTouch);
     }

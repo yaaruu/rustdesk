@@ -9,11 +9,10 @@ import 'layout.dart';
 /// App-drawn keyboard laid out like the AOSP keyboard. Keys go to the remote
 /// device as real key presses; the phone's input method is never used.
 ///
-/// Character keys are sent when the finger lifts (long-press picks the
-/// symbol hint, sliding moves to the next key, as on the phone keyboard).
-/// Action keys (arrows, Backspace, Enter, Esc...) go down on touch and up on
-/// release; Backspace, Delete and arrows repeat while held. Ctrl, Alt, Win and
-/// Shift: hold for a chord, tap = next key only, double tap = locked.
+/// Every key goes down on touch and up on release, like a physical keyboard,
+/// so held keys stay held (games, key repeat). Backspace, Delete and arrows
+/// repeat while held. Ctrl, Alt, Win and Shift: hold for a chord, tap = next
+/// key only, double tap = locked.
 class SoftKeyboard extends StatefulWidget {
   const SoftKeyboard({
     super.key,
@@ -27,6 +26,16 @@ class SoftKeyboard extends StatefulWidget {
 
   /// Switches to the phone's own keyboard with the compose bar.
   final VoidCallback onPhoneKeyboard;
+
+  /// Height the keyboard takes at the bottom of the screen, safe area included.
+  static double heightFor(MediaQueryData mq) =>
+      rowHeight(mq) * _kHeightUnits + mq.padding.bottom;
+
+  /// Height of one letter row; bars are [_kBarScale] of it.
+  static double rowHeight(MediaQueryData mq) {
+    final landscape = mq.size.width > mq.size.height;
+    return (mq.size.height * (landscape ? 0.09 : 0.055)).clamp(32.0, 56.0);
+  }
 
   @override
   State<SoftKeyboard> createState() => _SoftKeyboardState();
@@ -59,11 +68,11 @@ class _Box {
 class _Touch {
   _Touch(this.box);
   _Box box;
-  bool alternate = false;
+  /// The character this touch holds down (character keys only).
+  CharPress? press;
   Timer? timer;
 }
 
-const _kLongPress = Duration(milliseconds: 350);
 const _kRepeatDelay = Duration(milliseconds: 400);
 const _kRepeatEvery = Duration(milliseconds: 50);
 const _kDoubleTap = Duration(milliseconds: 350);
@@ -280,7 +289,11 @@ class _SoftKeyboardState extends State<SoftKeyboard>
     if (spec != null) {
       switch (spec.kind) {
         case KeyKind.char:
-          _startLongPress(t);
+          final ch = spec.text!;
+          final isLetter = _page == KeyPage.letters &&
+              ch.toUpperCase() != ch.toLowerCase();
+          _beforeKey(char: true);
+          t.press = _sender.charDown(ch, upper: isLetter && _shiftActive);
         case KeyKind.action:
           // A second finger on a key that is already held does nothing.
           if (_heldElsewhere(t, spec.hid)) break;
@@ -303,28 +316,9 @@ class _SoftKeyboardState extends State<SoftKeyboard>
   }
 
   bool _heldElsewhere(_Touch t, int hid) => _touches.values.any((o) =>
-      o != t && o.box.spec?.kind == KeyKind.action && o.box.spec!.hid == hid);
-
-  void _startLongPress(_Touch t) {
-    t.timer?.cancel();
-    t.timer = null;
-    if (t.box.spec?.hint == null) return;
-    t.timer = Timer(_kLongPress, () {
-      t.alternate = true;
-      HapticFeedback.lightImpact();
-      _redraw();
-    });
-  }
-
-  void _onMove(PointerMoveEvent e) {
-    final t = _touches[e.pointer];
-    if (t == null || t.alternate || t.box.spec?.kind != KeyKind.char) return;
-    final box = _hit(e.localPosition);
-    if (box == null || box == t.box || box.spec?.kind != KeyKind.char) return;
-    t.box = box;
-    _startLongPress(t);
-    _redraw();
-  }
+      o != t &&
+      (o.press?.hid == hid ||
+          (o.box.spec?.kind == KeyKind.action && o.box.spec!.hid == hid)));
 
   void _onUp(PointerEvent e, {bool cancelled = false}) {
     final t = _touches.remove(e.pointer);
@@ -340,14 +334,12 @@ class _SoftKeyboardState extends State<SoftKeyboard>
     }
     switch (spec.kind) {
       case KeyKind.char:
-        if (!cancelled) {
-          final ch = t.alternate ? spec.hint! : spec.text!;
-          final isLetter = !t.alternate && _page == KeyPage.letters &&
-              ch.toUpperCase() != ch.toLowerCase();
-          _beforeKey(char: true);
-          _sender.typeChar(ch, upper: isLetter && _shiftActive);
-          _afterKey();
+        // Released even when cancelled: the key is down on the remote device.
+        final press = t.press;
+        if (press != null) {
+          _sender.charUp(press, keyUp: !_heldElsewhere(t, press.hid));
         }
+        _afterKey();
       case KeyKind.action:
         if (_heldElsewhere(t, spec.hid)) break;
         _sender.up(spec.hid);
@@ -373,20 +365,15 @@ class _SoftKeyboardState extends State<SoftKeyboard>
 
   @override
   Widget build(BuildContext context) {
-    final mq = MediaQuery.of(context);
-    final landscape = mq.size.width > mq.size.height;
-    final rowH = (mq.size.height * (landscape ? 0.09 : 0.055))
-        .clamp(32.0, 56.0);
     return SafeArea(
       top: false,
       child: SizedBox(
-        height: rowH * _kHeightUnits,
+        height: SoftKeyboard.rowHeight(MediaQuery.of(context)) * _kHeightUnits,
         child: LayoutBuilder(builder: (context, c) {
           _layout(c.biggest);
           return Listener(
             behavior: HitTestBehavior.opaque,
             onPointerDown: _onDown,
-            onPointerMove: _onMove,
             onPointerUp: _onUp,
             onPointerCancel: (e) => _onUp(e, cancelled: true),
             child: RepaintBoundary(
@@ -412,7 +399,6 @@ class _KeyboardPainter extends CustomPainter {
   static const _pressed = Color(0xFF65676D);
   static const _accent = Color(0xFF8AB4F8);
   static const _text = Color(0xFFF1F3F4);
-  static const _hint = Color(0xFF9AA0A6);
   static final Map<String, TextPainter> _texts = {};
 
   TextPainter _label(String text, double size, Color color) =>
@@ -473,18 +459,12 @@ class _KeyboardPainter extends CustomPainter {
         tp = _label(text, (fontSize * room / tp.width).floorToDouble(), _text);
       }
       tp.paint(canvas, b.rect.center - Offset(tp.width / 2, tp.height / 2));
-      final hint = spec?.hint;
-      if (hint != null) {
-        final hp = _label(hint, rowH * 0.22, _hint);
-        hp.paint(canvas,
-            Offset(r.right - hp.width - 4, r.top + 2));
-      }
     }
     // Key preview above each held character key.
     for (final t in s._touches.values) {
       final spec = t.box.spec;
       if (spec == null || spec.kind != KeyKind.char) continue;
-      final text = t.alternate ? spec.hint! : _shown(spec);
+      final text = _shown(spec);
       final w = t.box.rect.width.clamp(rowH * 1.1, rowH * 1.6);
       final rect = Rect.fromCenter(
         center: Offset(
@@ -494,8 +474,8 @@ class _KeyboardPainter extends CustomPainter {
         height: rowH * 1.3,
       );
       canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(8)),
-          Paint()..color = t.alternate ? _accent : _pressed);
-      final tp = _label(text, rowH * 0.6, t.alternate ? _bg : _text);
+          Paint()..color = _pressed);
+      final tp = _label(text, rowH * 0.6, _text);
       tp.paint(canvas, rect.center - Offset(tp.width / 2, tp.height / 2));
     }
   }

@@ -51,40 +51,6 @@ void main() {
     });
   });
 
-  group('longPressFor', () {
-    test('covers every letter a-z with unique symbols', () {
-      final seen = <String>{};
-      for (var code = 0x61; code <= 0x7a; code++) {
-        final letter = String.fromCharCode(code);
-        final alt = longPressFor(letter);
-        expect(alt, isNotNull, reason: 'missing long-press for "$letter"');
-        expect(
-          seen.add(alt!),
-          isTrue,
-          reason: 'duplicate long-press "$alt" on "$letter"',
-        );
-      }
-      expect(seen.length, 26);
-      expect(longPressFor('1'), isNull);
-    });
-
-    test('matches hint on every letter key', () {
-      final letterKeys = rowsFor(KeyPage.letters)
-          .expand((row) => row.keys)
-          .where((k) =>
-              k.kind == KeyKind.char &&
-              k.text != null &&
-              k.text!.length == 1 &&
-              k.text!.codeUnitAt(0) >= 0x61 &&
-              k.text!.codeUnitAt(0) <= 0x7a);
-
-      expect(letterKeys.length, 26);
-      for (final key in letterKeys) {
-        expect(key.hint, longPressFor(key.text!));
-      }
-    });
-  });
-
   group('pages and keys', () {
     test('every char key on every page matches strokeFor(text)', () {
       for (final page in KeyPage.values) {

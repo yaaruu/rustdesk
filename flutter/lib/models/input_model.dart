@@ -1652,11 +1652,14 @@ class InputModel {
     return _relativeMouse.setRelativeMouseMode(enabled);
   }
 
-  /// Android: lock a physical mouse to the session (pointer capture). Movement is
-  /// sent relative and the phone's cursor is hidden until [setMouseLock] (false),
-  /// the Back button, or Android releasing the capture.
+  /// Android mouse lock: movement is sent relative (games turn the camera
+  /// instead of the cursor stopping at the screen edge) until
+  /// [setMouseLock] (false) or Back. With a physical mouse, Android pointer
+  /// capture also hides the phone's cursor; with the touch trackpad, one-finger
+  /// drags send the relative movement.
   bool setMouseLock(bool on) {
-    return _relativeMouse.setRelativeMouseMode(on, capturePointer: true);
+    return _relativeMouse.setRelativeMouseMode(on,
+        capturePointer: on && isPhysicalMouse.value);
   }
 
   /// Exit relative mouse mode and release all modifier keys to the remote.

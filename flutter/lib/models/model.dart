@@ -2336,6 +2336,15 @@ class CanvasModel with ChangeNotifier {
   static double get bottomToEdge =>
       isDesktop ? windowBorderWidth + kDragToResizeAreaPadding.bottom : 0;
 
+  /// Mobile: height a widget below the remote view takes (the app keyboard).
+  /// The canvas is sized to fit above it and aligned to the top.
+  double Function(MediaQueryData)? reservedBottomHeight;
+
+  bool get _hasReservedBottom =>
+      isMobile &&
+      (reservedBottomHeight?.call(MediaQueryData.fromView(ui.window)) ?? 0) >
+          0;
+
   Size getSize() {
     final mediaData = MediaQueryData.fromView(ui.window);
     final size = mediaData.size;
@@ -2350,7 +2359,8 @@ class CanvasModel with ChangeNotifier {
       h = h -
           mediaData.viewInsets.bottom -
           (parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ??
-              0);
+              0) -
+          (reservedBottomHeight?.call(mediaData) ?? 0);
       // Orientation-specific handling:
       //  - Portrait: additionally subtract top padding (e.g. status bar / notch)
       //  - Landscape: does not subtract mediaData.padding.top/bottom (home indicator auto-hides)
@@ -2450,7 +2460,11 @@ class CanvasModel with ChangeNotifier {
 
   _resetCanvasOffset(int displayWidth, int displayHeight) {
     _x = (size.width - displayWidth * _scale) / 2;
-    _y = (size.height - displayHeight * _scale) / 2;
+    // With the app keyboard below, keep the screen at the top like a laptop
+    // display instead of centring it in the space left.
+    _y = _hasReservedBottom
+        ? 0
+        : (size.height - displayHeight * _scale) / 2;
     if (isMobile) {
       _moveToCenterCursor();
     }
