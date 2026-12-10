@@ -362,7 +362,7 @@ class _RawTouchGestureDetectorRegionState
     }
     if (!handleTouch) {
       if (isSpecialHoldDragActive) return;
-      await ffi.cursorModel.updatePan(d.delta, d.localPosition, handleTouch);
+      await _movePointer(d.delta, d.localPosition);
     }
   }
 
@@ -416,7 +416,9 @@ class _RawTouchGestureDetectorRegionState
         await inputModel.sendMouse('down', MouseButtons.left);
       }
       await ffi.cursorModel.move(d.localPosition.dx, d.localPosition.dy);
-    } else {
+    } else if (!inputModel.relativeMouseMode.value) {
+      // Mouse lock: the remote cursor isn't tracked, so never warp it here
+      // (an absolute move also ends relative mode on the host).
       final offset = ffi.cursorModel.offset;
       final cursorX = offset.dx;
       final cursorY = offset.dy;
@@ -449,14 +451,19 @@ class _RawTouchGestureDetectorRegionState
       final gain = trackpadGain(speed, inputModel.trackpadSensitivity);
       delta = delta * gain;
     }
-    // In relative mouse mode, send delta directly without position tracking,
-    // in remote pixels so a drag turns as far as it would move the cursor.
+    await _movePointer(delta, d.localPosition);
+  }
+
+  /// Trackpad movement: relative (remote pixels) under the mouse lock, so a
+  /// game camera turns without the cursor stopping at the screen edge;
+  /// otherwise moves the remote cursor.
+  Future<void> _movePointer(Offset delta, Offset localPosition) async {
     if (inputModel.relativeMouseMode.value) {
       final scale = ffi.canvasModel.scale;
       await inputModel.sendMobileRelativeMouseMove(
           delta.dx / scale, delta.dy / scale);
     } else {
-      await ffi.cursorModel.updatePan(delta, d.localPosition, handleTouch);
+      await ffi.cursorModel.updatePan(delta, localPosition, handleTouch);
     }
   }
 
@@ -530,7 +537,7 @@ class _RawTouchGestureDetectorRegionState
       // Calculate delta manually to avoid the jumpy behavior.
       final delta = d.focalPoint - _lastSpecialHoldDragFocalPoint;
       _lastSpecialHoldDragFocalPoint = d.focalPoint;
-      await ffi.cursorModel.updatePan(delta * 2.0, d.focalPoint, handleTouch);
+      await _movePointer(delta * 2.0, d.focalPoint);
       return;
     }
 

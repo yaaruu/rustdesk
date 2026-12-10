@@ -490,11 +490,9 @@ class RelativeMouseModel {
               if (success) _disableNativeRelativeMouseMode();
               return;
             }
-            if (success) {
-              _completeEnableRelativeMouseMode();
-            } else {
-              showToast(translate('Mouse lock is not available'));
-            }
+            // Without capture the lock still works for the touch trackpad;
+            // only a physical mouse keeps its visible, edge-bound cursor.
+            _completeEnableRelativeMouseMode();
           });
         } else {
           // Mobile: enable immediately (no platform-specific setup needed)
