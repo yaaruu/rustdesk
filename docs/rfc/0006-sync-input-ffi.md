@@ -11,11 +11,11 @@ Key and mouse events went from Dart to Rust through async flutter_rust_bridge ca
 
 ## Change
 
-
-Risk: the sync calls take the session's config read lock (`lc.read()`) on the Dart UI thread. Threads that write that config (peer info, saving options) hold the write lock across a small TOML file write, so an input event arriving at that moment waits for it (milliseconds, rare). If it ever shows up as a hitch, cache the input flags the hot path reads.
 `src/flutter_ffi.rs` adds `session_send_mouse_sync`, `session_handle_flutter_key_event_sync`, `session_input_key_sync` and `session_input_string_sync`. They call the existing functions and return `SyncReturn<()>`, so they run on the calling Dart thread. The work is small: build the message and hand it to the session's sender; no network I/O on the caller.
 
 Dart callers that fire and forget use the sync calls: `InputModel` (mouse, wheel, key events, chords), `RelativeMouseModel`, the soft keyboard (no queue any more). Calls whose `Future` is awaited for a result keep the async versions. `flutter/lib/web/bridge.dart` has matching stubs.
+
+Risk: the sync calls take the session's config read lock (`lc.read()`) on the Dart UI thread. Threads that write that config (peer info, saving options) hold the write lock across a small TOML file write, so an input event arriving at that moment waits for it (milliseconds, rare). If it ever shows up as a hitch, cache the input flags the hot path reads.
 
 ## Building
 
