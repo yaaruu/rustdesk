@@ -2092,6 +2092,45 @@ pub fn session_send_mouse(session_id: SessionID, msg: String) {
     }
 }
 
+// Synchronous input entry points. They run on the calling Dart thread instead of
+// the bridge's thread pool: no hop per event, and events reach the session in the
+// order they were sent (async calls on the pool can overtake each other).
+
+pub fn session_send_mouse_sync(session_id: SessionID, msg: String) -> SyncReturn<()> {
+    session_send_mouse(session_id, msg);
+    SyncReturn(())
+}
+
+pub fn session_handle_flutter_key_event_sync(
+    session_id: SessionID,
+    character: String,
+    usb_hid: i32,
+    lock_modes: i32,
+    down_or_up: bool,
+) -> SyncReturn<()> {
+    session_handle_flutter_key_event(session_id, character, usb_hid, lock_modes, down_or_up);
+    SyncReturn(())
+}
+
+pub fn session_input_key_sync(
+    session_id: SessionID,
+    name: String,
+    down: bool,
+    press: bool,
+    alt: bool,
+    ctrl: bool,
+    shift: bool,
+    command: bool,
+) -> SyncReturn<()> {
+    session_input_key(session_id, name, down, press, alt, ctrl, shift, command);
+    SyncReturn(())
+}
+
+pub fn session_input_string_sync(session_id: SessionID, value: String) -> SyncReturn<()> {
+    session_input_string(session_id, value);
+    SyncReturn(())
+}
+
 pub fn session_restart_remote_device(session_id: SessionID) {
     if let Some(session) = sessions::get_session_by_session_id(&session_id) {
         session.restart_remote_device();
