@@ -654,10 +654,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     );
   }
 
+  // Reads the Rx first: Obx below must see it on every build to rebuild when
+  // the mouse lock toggles.
   bool get showCursorPaint =>
+      !gFFI.inputModel.relativeMouseMode.value &&
       !gFFI.ffiModel.isPeerAndroid &&
-      !gFFI.canvasModel.cursorEmbedded &&
-      !gFFI.inputModel.relativeMouseMode.value;
+      !gFFI.canvasModel.cursorEmbedded;
 
   Widget getBodyForMobile() {
     return Container(
@@ -693,9 +695,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               ),
             ));
           }
-          if (showCursorPaint) {
-            paints.add(CursorPaint(widget.id));
-          }
+          // Its own Obx: this list is built inside an OverlayEntry, which the
+          // page's Obx doesn't track, so the cursor would stay hidden after
+          // the mouse lock is turned off.
+          paints.add(Obx(() =>
+              showCursorPaint ? CursorPaint(widget.id) : const Offstage()));
           if (gFFI.ffiModel.touchMode) {
             paints.add(FloatingMouse(
               ffi: gFFI,
