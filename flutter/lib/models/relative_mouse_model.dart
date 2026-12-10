@@ -42,8 +42,10 @@ class RelativeMouseModel {
 
   final RelativeMouseAccumulator _accumulator = RelativeMouseAccumulator();
 
-  // Native relative mouse mode support (macOS only)
-  // Uses CGAssociateMouseAndMouseCursorPosition to lock cursor and NSEvent monitor for raw delta.
+  // Native relative mouse mode support.
+  // macOS: CGAssociateMouseAndMouseCursorPosition locks the cursor, NSEvent monitor gives raw delta.
+  // Android: pointer capture (PointerCapture.kt) hides the cursor and gives raw delta, buttons
+  // and wheel, since a captured mouse sends no Flutter pointer events at all.
   static MethodChannel? _hostChannel;
   // The currently active model receiving native mouse delta events.
   // Note: Race condition between multiple sessions is not a concern here because
@@ -54,20 +56,32 @@ class RelativeMouseModel {
   static RelativeMouseModel? _activeNativeModel;
   static bool _hostChannelInitialized = false;
 
-  /// Initialize the host channel for native relative mouse mode.
-  /// This should be called once when the app starts on macOS.
+  /// Initialize the host channel for native relative mouse mode (macOS and Android).
   static void initHostChannel() {
-    if (!isMacOS) return;
+    if (!isMacOS && !isAndroid) return;
     if (_hostChannelInitialized) return;
     _hostChannelInitialized = true;
 
     _hostChannel = const MethodChannel('org.rustdesk.rustdesk/host');
     _hostChannel!.setMethodCallHandler((call) async {
-      if (call.method == 'onMouseDelta') {
-        final args = call.arguments as Map<dynamic, dynamic>;
-        final dx = args['dx'] as int;
-        final dy = args['dy'] as int;
-        _activeNativeModel?._onNativeMouseDelta(dx, dy);
+      final model = _activeNativeModel;
+      final args = call.arguments as Map<dynamic, dynamic>?;
+      switch (call.method) {
+        case 'onMouseDelta':
+          model?._onNativeMouseDelta(args!['dx'] as int, args['dy'] as int);
+        case 'onMouseButton':
+          model?.sendRelativeMouseButton({
+            'type': args!['down'] as bool ? 'mousedown' : 'mouseup',
+            'buttons': args['buttons'] as int,
+          });
+        case 'onMouseWheel':
+          model?._onNativeMouseWheel(args!['dx'] as int, args['dy'] as int);
+        case 'onCaptureLost':
+          // Android released the mouse (app switch, notification shade).
+          if (model != null && model.enabled.value) {
+            model.setRelativeMouseMode(false);
+            showToast(translate('Mouse released'));
+          }
       }
       return null;
     });
@@ -85,8 +99,17 @@ class RelativeMouseModel {
     });
   }
 
+  void _onNativeMouseWheel(int dx, int dy) {
+    if (!enabled.value) return;
+    _sendMouseMessageToSession({
+      'type': 'wheel',
+      'x': '$dx',
+      'y': '$dy',
+    });
+  }
+
   Future<bool> _enableNativeRelativeMouseMode() async {
-    if (!isMacOS) return false;
+    if (!isMacOS && !isAndroid) return false;
     if (_hostChannel == null) {
       initHostChannel();
       if (_hostChannel == null) return false;
@@ -117,7 +140,7 @@ class RelativeMouseModel {
   }
 
   Future<void> _disableNativeRelativeMouseMode() async {
-    if (!isMacOS) return;
+    if (!isMacOS && !isAndroid) return;
     if (_hostChannel == null) return;
 
     // Only the owning model should disable native mode to avoid
@@ -139,7 +162,7 @@ class RelativeMouseModel {
 
   // Whether native relative mouse mode is currently active for this model
   bool get _isNativeRelativeMouseModeActive =>
-      isMacOS && _activeNativeModel == this;
+      (isMacOS || isAndroid) && _activeNativeModel == this;
 
   // Pointer lock center in LOCAL widget coordinates (for delta calculation)
   Offset? _pointerLockCenterLocal;
@@ -379,7 +402,9 @@ class RelativeMouseModel {
     setRelativeMouseMode(!enabled.value);
   }
 
-  bool setRelativeMouseMode(bool value) {
+  /// [capturePointer]: Android only, lock a physical mouse with pointer capture
+  /// (mouse lock). Without it, mobile relative mode serves the virtual joystick.
+  bool setRelativeMouseMode(bool value, {bool capturePointer = false}) {
     // Web is not supported due to Pointer Lock API integration complexity with Flutter's input system
     if (isWeb) {
       return false;
@@ -440,6 +465,16 @@ class RelativeMouseModel {
               _resetState();
             });
           }
+        } else if (isAndroid && capturePointer) {
+          final requestId = ++_enableRequestId;
+          _enableNativeRelativeMouseMode().then((success) {
+            if (_enableRequestId != requestId) return;
+            if (success) {
+              _completeEnableRelativeMouseMode();
+            } else {
+              showToast(translate('Mouse lock is not available'));
+            }
+          });
         } else {
           // Mobile: enable immediately (no platform-specific setup needed)
           _completeEnableRelativeMouseMode();
@@ -469,6 +504,9 @@ class RelativeMouseModel {
         } else {
           _releaseCursorClip();
         }
+      }
+      if (isAndroid) {
+        _disableNativeRelativeMouseMode();
       }
       enabled.value = false;
       _resetState();
@@ -1028,7 +1066,7 @@ class RelativeMouseModel {
 
     // macOS: Disable native relative mouse mode
     // This already calls CGAssociateMouseAndMouseCursorPosition(1) to re-associate mouse
-    if (isMacOS) {
+    if (isMacOS || isAndroid) {
       _disableNativeRelativeMouseMode();
     } else {
       _releaseCursorClip();

@@ -21,6 +21,7 @@ import '../common/widgets/keyboard_shortcuts/shortcut_utils.dart';
 import 'input_modifier_utils.dart';
 import 'local_flutter_shortcuts.dart';
 import 'relative_mouse_model.dart';
+import '../mobile/widgets/trackpad_accel.dart';
 import '../common.dart';
 import '../consts.dart';
 
@@ -446,6 +447,8 @@ class InputModel {
   int _trackpadSpeed = kDefaultTrackpadSpeed;
   double _trackpadSpeedInner = kDefaultTrackpadSpeed / 100.0;
   var _trackpadScrollUnsent = Offset.zero;
+  double _trackpadSensitivity = kTrackpadSensitivityDefault;
+  String _trackpadSensitivityPeerId = '';
 
   // Mobile relative mouse delta accumulators (for slow/fine movements).
   double _mobileDeltaRemainderX = 0.0;
@@ -499,6 +502,34 @@ class InputModel {
   double get devicePixelRatio => parent.target!.canvasModel.devicePixelRatio;
   bool get isViewCamera => parent.target!.connType == ConnType.viewCamera;
   int get trackpadSpeed => _trackpadSpeed;
+  double get trackpadSensitivity {
+    final peerId = id;
+    if (peerId.isNotEmpty && _trackpadSensitivityPeerId != peerId) {
+      _trackpadSensitivityPeerId = peerId;
+      final raw = bind.mainGetPeerOptionSync(
+          id: peerId, key: kOptionTrackpadSensitivity);
+      _trackpadSensitivity = parseTrackpadSensitivity(raw);
+    }
+    return _trackpadSensitivity;
+  }
+
+  Future<void> setTrackpadSensitivity(double value) async {
+    final clamped = clampTrackpadSensitivity(value);
+    final peerId = id;
+    final changed = (clamped - _trackpadSensitivity).abs() > 1e-6 ||
+        _trackpadSensitivityPeerId != peerId;
+    _trackpadSensitivity = clamped;
+    if (peerId.isNotEmpty) {
+      _trackpadSensitivityPeerId = peerId;
+      if (changed) {
+        await bind.mainSetPeerOption(
+          id: peerId,
+          key: kOptionTrackpadSensitivity,
+          value: clamped.toStringAsFixed(2),
+        );
+      }
+    }
+  }
   bool get useEdgeScroll =>
       parent.target!.canvasModel.scrollStyle == ScrollStyle.scrolledge;
 
@@ -1353,6 +1384,73 @@ class InputModel {
         command: command);
   }
 
+  /// Send a key chord (hold [modifiers], tap [key], release [modifiers]).
+  /// Awaits each FFI call in sequence so events reach the host in order.
+  Future<void> sendKeyChord(
+    List<PhysicalKeyboardKey> modifiers,
+    PhysicalKeyboardKey key,
+  ) async {
+    if (!keyboardPerm || isViewOnly || isViewCamera) return;
+    if (peerPlatform != kPeerPlatformAndroid) {
+      final pressed = <int>[];
+      try {
+        for (final mod in modifiers) {
+          final hid = mod.usbHidUsage & 0xFFFF;
+          await bind.sessionHandleFlutterKeyEvent(
+            sessionId: sessionId,
+            character: '',
+            usbHid: hid,
+            lockModes: 0,
+            downOrUp: true,
+          );
+          pressed.add(hid);
+        }
+        final keyHid = key.usbHidUsage & 0xFFFF;
+        await bind.sessionHandleFlutterKeyEvent(
+          sessionId: sessionId,
+          character: '',
+          usbHid: keyHid,
+          lockModes: 0,
+          downOrUp: true,
+        );
+        await bind.sessionHandleFlutterKeyEvent(
+          sessionId: sessionId,
+          character: '',
+          usbHid: keyHid,
+          lockModes: 0,
+          downOrUp: false,
+        );
+      } finally {
+        for (final hid in pressed.reversed) {
+          await bind.sessionHandleFlutterKeyEvent(
+            sessionId: sessionId,
+            character: '',
+            usbHid: hid,
+            lockModes: 0,
+            downOrUp: false,
+          );
+        }
+      }
+      return;
+    }
+    final name = physicalKeyMap[key.usbHidUsage];
+    if (name == null) return;
+    await bind.sessionInputKey(
+      sessionId: sessionId,
+      name: name,
+      down: false,
+      press: true,
+      alt: modifiers.contains(PhysicalKeyboardKey.altLeft) ||
+          modifiers.contains(PhysicalKeyboardKey.altRight),
+      ctrl: modifiers.contains(PhysicalKeyboardKey.controlLeft) ||
+          modifiers.contains(PhysicalKeyboardKey.controlRight),
+      shift: modifiers.contains(PhysicalKeyboardKey.shiftLeft) ||
+          modifiers.contains(PhysicalKeyboardKey.shiftRight),
+      command: modifiers.contains(PhysicalKeyboardKey.metaLeft) ||
+          modifiers.contains(PhysicalKeyboardKey.metaRight),
+    );
+  }
+
   static Map<String, dynamic> getMouseEventMove() => {
         'type': _kMouseEventMove,
         'buttons': 0,
@@ -1420,6 +1518,20 @@ class InputModel {
         sessionId: sessionId,
         msg: json
             .encode(modify({'id': id, 'type': 'wheel', 'y': y.toString()})));
+  }
+
+  /// Send scroll event with horizontal [x] and vertical [y] wheel deltas.
+  Future<void> scrollXY(int x, int y) async {
+    if (isViewOnly || isViewCamera) return;
+    if (x == 0 && y == 0) return;
+    await bind.sessionSendMouse(
+        sessionId: sessionId,
+        msg: json.encode(modify({
+          'id': id,
+          'type': 'wheel',
+          'x': x.toString(),
+          'y': y.toString(),
+        })));
   }
 
   /// Reset key modifiers to false, including [shift], [ctrl], [alt] and [command].
@@ -1538,6 +1650,13 @@ class InputModel {
 
   bool setRelativeMouseMode(bool enabled) {
     return _relativeMouse.setRelativeMouseMode(enabled);
+  }
+
+  /// Android: lock a physical mouse to the session (pointer capture). Movement is
+  /// sent relative and the phone's cursor is hidden until [setMouseLock] (false),
+  /// the Back button, or Android releasing the capture.
+  bool setMouseLock(bool on) {
+    return _relativeMouse.setRelativeMouseMode(on, capturePointer: true);
   }
 
   /// Exit relative mouse mode and release all modifier keys to the remote.

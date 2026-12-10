@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/mobile/widgets/trackpad_accel.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:get/get.dart';
@@ -272,6 +273,49 @@ class _GestureHelpState extends State<GestureHelp> {
                                     ],
                                   )),
                             )),
+                      if (!_touchMode && widget.inputModel != null)
+                        SizedBox(
+                          width: 280,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(translate('Trackpad sensitivity')),
+                                  Text(
+                                    '${widget.inputModel!.trackpadSensitivity.toStringAsFixed(1)}x',
+                                  ),
+                                ],
+                              ),
+                              Transform.translate(
+                                offset: const Offset(0.0, -6.0),
+                                child: Row(
+                                  children: [
+                                    const Text('0.5x'),
+                                    Expanded(
+                                      child: Slider(
+                                        value: widget
+                                            .inputModel!.trackpadSensitivity,
+                                        min: kTrackpadSensitivityMin,
+                                        max: kTrackpadSensitivityMax,
+                                        divisions: 15,
+                                        onChanged: (value) {
+                                          widget.inputModel!
+                                              .setTrackpadSensitivity(value);
+                                          setState(() {});
+                                        },
+                                      ),
+                                    ),
+                                    const Text('2.0x'),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -315,34 +359,49 @@ class _GestureHelpState extends State<GestureHelp> {
                       : [
                           GestureInfo(
                               width,
+                              GestureIcons.iconGestureFSwipeRight,
+                              translate("One-Finger Move"),
+                              translate("Move cursor")),
+                          GestureInfo(
+                              width,
                               GestureIcons.iconMobileTouch,
                               translate("One-Finger Tap"),
                               translate("Left Mouse")),
                           GestureInfo(
                               width,
-                              GestureIcons.iconGesturePressHold,
-                              translate("One-Long Tap"),
+                              GestureIcons.iconGestureFTap_,
+                              translate("Two-finger tap"),
                               translate("Right Mouse")),
                           GestureInfo(
                               width,
-                              GestureIcons.iconGestureFSwipeRight,
+                              GestureIcons.iconGestureFThreeFingers,
+                              translate("Three-finger tap"),
+                              translate("Middle click")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFdoubleTap,
                               translate("Double Tap & Move"),
                               translate("Mouse Drag")),
                           GestureInfo(
                               width,
-                              GestureIcons.iconGestureFThreeFingers,
-                              translate("Three-Finger vertically"),
-                              translate("Mouse Wheel")),
-                          GestureInfo(
-                              width,
-                              GestureIcons.iconGestureFDrag,
+                              GestureIcons.iconGestureFDragUpDown_,
                               translate("Two-Finger Move"),
-                              translate("Canvas Move")),
+                              translate("Scroll")),
                           GestureInfo(
                               width,
                               GestureIcons.iconGesturePinch,
                               translate("Pinch to Zoom"),
                               translate("Canvas Zoom")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFThreeFingers,
+                              translate("Three-finger swipe left / right"),
+                              "Alt+Tab / Alt+Shift+Tab"),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFThreeFingers,
+                              translate("Three-finger swipe up"),
+                              "Win+Tab"),
                         ],
                 )),
               ],

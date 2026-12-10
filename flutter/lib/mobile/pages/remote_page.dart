@@ -408,6 +408,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
     return WillPopScope(
       onWillPop: () async {
+        // Back can't be captured: it releases the mouse lock first.
+        if (isAndroid && inputModel.relativeMouseMode.value) {
+          inputModel.setMouseLock(false);
+          return false;
+        }
         clientClose(sessionId, gFFI);
         return false;
       },
@@ -579,6 +584,18 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                 onPressed: () => setState(
                                     () => _showGestureHelp = !_showGestureHelp),
                               ),
+                              // Mouse lock, offered once a physical mouse was used.
+                              if (isAndroid &&
+                                  inputModel.isPhysicalMouse.value &&
+                                  inputModel.isRelativeMouseModeSupported)
+                                IconButton(
+                                  color: Colors.white,
+                                  icon: Icon(inputModel.relativeMouseMode.value
+                                      ? Icons.lock
+                                      : Icons.lock_open),
+                                  onPressed: () => inputModel.setMouseLock(
+                                      !inputModel.relativeMouseMode.value),
+                                ),
                             ]) +
                   (isWeb
                       ? []

@@ -72,7 +72,8 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
             }
             break;
           case GestureState.threeFingerVerticalDrag:
-            if (onThreeFingerVerticalDragUpdate != null) {
+            if (d.pointerCount == 3 &&
+                onThreeFingerVerticalDragUpdate != null) {
               onThreeFingerVerticalDragUpdate!(_getDragUpdateDetails(d));
             }
             break;
@@ -132,7 +133,12 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
     }
 
     if (_currentState != GestureState.none) {
+      final prevState = _currentState;
       _debounceTimer = Timer(Duration(milliseconds: 200), () {
+        if (prevState == GestureState.threeFingerVerticalDrag &&
+            onThreeFingerVerticalDragEnd != null) {
+          onThreeFingerVerticalDragEnd!(DragEndDetails());
+        }
         start(d);
         debugPrint("debounce start oneFingerPan");
       });
@@ -153,6 +159,9 @@ class CustomTouchGestureRecognizer extends ScaleGestureRecognizer {
 
     if (_currentState == GestureState.threeFingerVerticalDrag) {
       _debounceTimer = Timer(Duration(milliseconds: 200), () {
+        if (onThreeFingerVerticalDragEnd != null) {
+          onThreeFingerVerticalDragEnd!(DragEndDetails());
+        }
         start(d);
         debugPrint("debounce start twoFingerScale");
       });
@@ -282,10 +291,17 @@ class HoldTapMoveGestureRecognizer extends GestureRecognizer {
         _registerFirstTap(tracker);
       } else if (_secondTap != null) {
         if (event.pointer == _secondTap!.pointer) {
-          if (onHoldDragEnd != null) {
-            onHoldDragEnd!(DragEndDetails());
+          if (_isStart) {
+            _stopSecondTapDownTimer();
+            _trackers.remove(tracker.pointer);
+            _freezeTracker(tracker);
             _secondTap = null;
             _isStart = false;
+            if (onHoldDragEnd != null) {
+              onHoldDragEnd!(DragEndDetails());
+            }
+          } else {
+            _reject(tracker);
           }
         }
       } else {
@@ -296,13 +312,9 @@ class HoldTapMoveGestureRecognizer extends GestureRecognizer {
         _registerSecondTap(tracker);
       }
     } else if (event is PointerMoveEvent) {
-      if (!tracker.isWithinGlobalTolerance(event, kDoubleTapTouchSlop)) {
-        if (_firstTap != null && _firstTap!.pointer == event.pointer) {
-          // first tap move
-          _reject(tracker);
-        } else if (_secondTap != null && _secondTap!.pointer == event.pointer) {
-          // debugPrint("_secondTap move");
-          // second tap move
+      if (_secondTap != null && _secondTap!.pointer == event.pointer) {
+        if (_isStart ||
+            !tracker.isWithinGlobalTolerance(event, kDoubleTapTouchSlop)) {
           if (!_isStart) {
             _resolve();
           }
@@ -312,6 +324,11 @@ class HoldTapMoveGestureRecognizer extends GestureRecognizer {
                 localPosition: event.localPosition,
                 delta: event.delta));
           }
+        }
+      } else if (!tracker.isWithinGlobalTolerance(event, kDoubleTapTouchSlop)) {
+        if (_firstTap != null && _firstTap!.pointer == event.pointer) {
+          // first tap move
+          _reject(tracker);
         }
       }
     } else if (event is PointerCancelEvent) {
@@ -473,6 +490,7 @@ class DoubleFinerTapGestureRecognizer extends GestureRecognizer {
   GestureTapDownCallback? onDoubleFinerTapDown;
   GestureTapDownCallback? onDoubleFinerTap;
   GestureTapCancelCallback? onDoubleFinerTapCancel;
+  GestureTapDownCallback? onThreeFingerTap;
 
   Timer? _firstTapTimer;
   _TapTracker? _firstTap;
@@ -482,6 +500,9 @@ class DoubleFinerTapGestureRecognizer extends GestureRecognizer {
   var _isStart = false;
 
   final Set<int> _upTap = {};
+  final Set<int> _downPointers = {};
+  int _maxSimultaneous = 0;
+  bool _rejected = false;
 
   final Map<int, _TapTracker> _trackers = <int, _TapTracker>{};
 
@@ -492,7 +513,8 @@ class DoubleFinerTapGestureRecognizer extends GestureRecognizer {
         case kPrimaryButton:
           if (onDoubleFinerTapDown == null &&
               onDoubleFinerTap == null &&
-              onDoubleFinerTapCancel == null) {
+              onDoubleFinerTapCancel == null &&
+              onThreeFingerTap == null) {
             return false;
           }
           break;
@@ -521,7 +543,15 @@ class DoubleFinerTapGestureRecognizer extends GestureRecognizer {
       // first tap
       _isStart = true;
       _lastPointerDownEvent = event;
+      _maxSimultaneous = 0;
+      _rejected = false;
+      _downPointers.clear();
+      _upTap.clear();
       _startFirstTapDownTimer();
+    }
+    _downPointers.add(event.pointer);
+    if (_downPointers.length > _maxSimultaneous) {
+      _maxSimultaneous = _downPointers.length;
     }
     _trackTap(event);
   }
@@ -541,15 +571,30 @@ class DoubleFinerTapGestureRecognizer extends GestureRecognizer {
   }
 
   void _handleEvent(PointerEvent event) {
-    final _TapTracker tracker = _trackers[event.pointer]!;
+    final _TapTracker? tracker = _trackers[event.pointer];
+    if (tracker == null) {
+      return;
+    }
     if (event is PointerUpEvent) {
       debugPrint("PointerUpEvent");
+      _downPointers.remove(tracker.pointer);
       _upTap.add(tracker.pointer);
+      if (_downPointers.isEmpty && !_rejected) {
+        if (_upTap.length == 3 &&
+            _maxSimultaneous == 3 &&
+            onThreeFingerTap != null) {
+          _timeoutCheck();
+        } else if (_upTap.length == 2 && _maxSimultaneous == 2) {
+          _timeoutCheck();
+        }
+      }
     } else if (event is PointerMoveEvent) {
       if (!tracker.isWithinGlobalTolerance(event, kDoubleTapTouchSlop)) {
+        _rejected = true;
         _reject(tracker);
       }
     } else if (event is PointerCancelEvent) {
+      _rejected = true;
       _reject(tracker);
     }
   }
@@ -566,11 +611,13 @@ class DoubleFinerTapGestureRecognizer extends GestureRecognizer {
     }
     // If tracker is still null, we rejected ourselves already
     if (tracker != null) {
+      _rejected = true;
       _reject(tracker);
     }
   }
 
   void _reject(_TapTracker tracker) {
+    _downPointers.remove(tracker.pointer);
     _trackers.remove(tracker.pointer);
     tracker.entry.resolve(GestureDisposition.rejected);
     _freezeTracker(tracker);
@@ -595,6 +642,9 @@ class DoubleFinerTapGestureRecognizer extends GestureRecognizer {
   void _reset() {
     _stopFirstTapUpTimer();
     _firstTap = null;
+    _downPointers.clear();
+    _maxSimultaneous = 0;
+    _rejected = false;
     _clearTrackers();
   }
 
@@ -625,13 +675,22 @@ class DoubleFinerTapGestureRecognizer extends GestureRecognizer {
   }
 
   void _timeoutCheck() {
+    _stopFirstTapUpTimer();
     _isStart = false;
-    if (_upTap.length == 2) {
+    if (!_rejected &&
+        _upTap.length == 3 &&
+        _maxSimultaneous == 3 &&
+        onThreeFingerTap != null) {
+      _resolveThreeFinger();
+    } else if (!_rejected && _upTap.length == 2 && _maxSimultaneous == 2) {
       _resolve();
     } else {
       _reset();
     }
     _upTap.clear();
+    _downPointers.clear();
+    _maxSimultaneous = 0;
+    _rejected = false;
   }
 
   void _resolve() {
@@ -641,9 +700,23 @@ class DoubleFinerTapGestureRecognizer extends GestureRecognizer {
         kind: _lastPointerDownEvent?.kind,
       ));
     }
-    _trackers.forEach((key, value) {
-      value.entry.resolve(GestureDisposition.accepted);
-    });
+    for (final tracker in _trackers.values.toList()) {
+      tracker.entry.resolve(GestureDisposition.accepted);
+    }
+    _reset();
+  }
+
+  void _resolveThreeFinger() {
+    if (onThreeFingerTap != null) {
+      onThreeFingerTap!(TapDownDetails(
+        globalPosition: _lastPointerDownEvent?.position ?? Offset.zero,
+        localPosition: _lastPointerDownEvent?.localPosition ?? Offset.zero,
+        kind: _lastPointerDownEvent?.kind,
+      ));
+    }
+    for (final tracker in _trackers.values.toList()) {
+      tracker.entry.resolve(GestureDisposition.accepted);
+    }
     _reset();
   }
 

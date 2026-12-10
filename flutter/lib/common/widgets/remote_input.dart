@@ -10,6 +10,7 @@ import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/input_model.dart';
+import 'package:flutter_hbb/mobile/widgets/trackpad_accel.dart';
 
 import './gestures.dart';
 
@@ -109,6 +110,15 @@ class _RawTouchGestureDetectorRegionState
   Offset? _lastTapDownPositionForMouseMode;
   // Cache global position for onTap (which lacks position info).
   Offset? _lastTapDownGlobalPosition;
+
+  // Trackpad state (mouse mode only).
+  final Stopwatch _panStopwatch = Stopwatch()..start();
+  int? _lastOneFingerPanUs;
+  TwoFingerGestureMode _twoFingerMode = TwoFingerGestureMode.undecided;
+  Offset _twoFingerFocalAccum = Offset.zero;
+  double _twoFingerScrollAccumX = 0.0;
+  double _twoFingerScrollAccumY = 0.0;
+  Offset _threeFingerDelta = Offset.zero;
 
   FFI get ffi => widget.ffi;
   FfiModel get ffiModel => widget.ffiModel;
@@ -322,6 +332,19 @@ class _RawTouchGestureDetectorRegionState
     }
   }
 
+  onThreeFingerTap(TapDownDetails d) async {
+    lastDeviceKind = d.kind;
+    if (isNotTouchBasedDevice()) {
+      return;
+    }
+    if (isMobile && !ffiModel.touchMode) {
+      if (ffi.cursorModel.shouldBlock(d.localPosition.dx, d.localPosition.dy)) {
+        return;
+      }
+      await inputModel.tap(MouseButtons.wheel);
+    }
+  }
+
   onHoldDragStart(DragStartDetails d) async {
     lastDeviceKind = d.kind;
     if (isNotTouchBasedDevice()) {
@@ -348,6 +371,7 @@ class _RawTouchGestureDetectorRegionState
       return;
     }
     if (!handleTouch) {
+      if (isSpecialHoldDragActive) return;
       await inputModel.sendMouse('up', MouseButtons.left);
     }
   }
@@ -355,6 +379,7 @@ class _RawTouchGestureDetectorRegionState
   onOneFingerPanStart(BuildContext context, DragStartDetails d) async {
     final TapDownDetails? lastTapDownDetails = _lastTapDownDetails;
     _lastTapDownDetails = null;
+    _lastOneFingerPanUs = null;
     lastDeviceKind = d.kind ?? lastDeviceKind;
     if (isNotTouchBasedDevice()) {
       return;
@@ -414,16 +439,27 @@ class _RawTouchGestureDetectorRegionState
     if (handleTouch && !_touchModePanStarted) {
       return;
     }
+    var delta = d.delta;
+    if (!handleTouch) {
+      final nowUs = _panStopwatch.elapsedMicroseconds;
+      final dtUs =
+          _lastOneFingerPanUs == null ? 0 : nowUs - _lastOneFingerPanUs!;
+      _lastOneFingerPanUs = nowUs;
+      final speed = trackpadSpeedPxPerFrame(delta.distance, dtUs);
+      final gain = trackpadGain(speed, inputModel.trackpadSensitivity);
+      delta = delta * gain;
+    }
     // In relative mouse mode, send delta directly without position tracking.
     if (inputModel.relativeMouseMode.value) {
-      await inputModel.sendMobileRelativeMouseMove(d.delta.dx, d.delta.dy);
+      await inputModel.sendMobileRelativeMouseMove(delta.dx, delta.dy);
     } else {
-      await ffi.cursorModel.updatePan(d.delta, d.localPosition, handleTouch);
+      await ffi.cursorModel.updatePan(delta, d.localPosition, handleTouch);
     }
   }
 
   onOneFingerPanEnd(DragEndDetails d) async {
     _touchModePanStarted = false;
+    _lastOneFingerPanUs = null;
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -444,11 +480,34 @@ class _RawTouchGestureDetectorRegionState
   // double-click problem on iPad with magic mouse.
   onOneFingerPanCancel() {
     _touchModePanStarted = false;
+    _lastOneFingerPanUs = null;
+  }
+
+  void _resetTwoFingerTrackpadState() {
+    _twoFingerMode = TwoFingerGestureMode.undecided;
+    _twoFingerFocalAccum = Offset.zero;
+    _twoFingerScrollAccumX = 0.0;
+    _twoFingerScrollAccumY = 0.0;
+  }
+
+  Future<void> _sendTwoFingerScrollDelta(Offset delta) async {
+    if (ffi.ffiModel.isPeerAndroid) return;
+    final filtered = filterTwoFingerScrollDelta(delta);
+    _twoFingerScrollAccumX += filtered.dx;
+    _twoFingerScrollAccumY += filtered.dy;
+    final stepX = (_twoFingerScrollAccumX / kTwoFingerScrollStepPx).truncate();
+    final stepY = (_twoFingerScrollAccumY / kTwoFingerScrollStepPx).truncate();
+    if (stepX != 0 || stepY != 0) {
+      _twoFingerScrollAccumX -= stepX * kTwoFingerScrollStepPx;
+      _twoFingerScrollAccumY -= stepY * kTwoFingerScrollStepPx;
+      await inputModel.scrollXY(stepX, stepY);
+    }
   }
 
   // scale + pan event
   onTwoFingerScaleStart(ScaleStartDetails d) {
     _lastTapDownDetails = null;
+    _resetTwoFingerTrackpadState();
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -472,9 +531,8 @@ class _RawTouchGestureDetectorRegionState
       return;
     }
 
-    if (canvasLocked) return;
-
     if ((isDesktop || isWebDesktop)) {
+      if (canvasLocked) return;
       final scale = ((d.scale - _scale) * 1000).toInt();
       _scale = d.scale;
 
@@ -486,8 +544,41 @@ class _RawTouchGestureDetectorRegionState
                 PointerEventToRust(kPointerEventKindTouch, 'scale', scale)
                     .toJson()));
       }
+    } else if (!handleTouch) {
+      // Mobile mouse mode (trackpad): two-finger move scrolls vertically and
+      // horizontally; pinch still zooms the local canvas when unlocked.
+      if (d.pointerCount != 2) return;
+      if (_twoFingerMode == TwoFingerGestureMode.undecided) {
+        _twoFingerFocalAccum += d.focalPointDelta;
+        _twoFingerMode = classifyTwoFingerMode(
+          scale: d.scale,
+          accumulatedFocalDelta: _twoFingerFocalAccum,
+          allowZoom: !canvasLocked,
+        );
+        if (_twoFingerMode == TwoFingerGestureMode.zoom) {
+          _scale = d.scale;
+          return;
+        }
+        if (_twoFingerMode == TwoFingerGestureMode.scroll) {
+          final initial = _twoFingerFocalAccum;
+          _twoFingerFocalAccum = Offset.zero;
+          await _sendTwoFingerScrollDelta(initial);
+          return;
+        }
+        return;
+      }
+      if (_twoFingerMode == TwoFingerGestureMode.zoom) {
+        if (canvasLocked) return;
+        ffi.canvasModel.updateScale(d.scale / _scale, d.focalPoint);
+        _scale = d.scale;
+        ffi.canvasModel.panX(d.focalPointDelta.dx);
+        ffi.canvasModel.panY(d.focalPointDelta.dy);
+      } else {
+        await _sendTwoFingerScrollDelta(d.focalPointDelta);
+      }
     } else {
-      // mobile
+      // mobile touch mode
+      if (canvasLocked) return;
       ffi.canvasModel.updateScale(d.scale / _scale, d.focalPoint);
       _scale = d.scale;
       ffi.canvasModel.panX(d.focalPointDelta.dx);
@@ -496,6 +587,9 @@ class _RawTouchGestureDetectorRegionState
   }
 
   onTwoFingerScaleEnd(ScaleEndDetails d) async {
+    final wasTwoFingerScroll =
+        !handleTouch && _twoFingerMode == TwoFingerGestureMode.scroll;
+    _resetTwoFingerTrackpadState();
     if (isNotTouchBasedDevice()) {
       return;
     }
@@ -511,24 +605,61 @@ class _RawTouchGestureDetectorRegionState
       // No idea why we need to set the view style to "" here.
       // bind.sessionSetViewStyle(sessionId: sessionId, value: "");
     }
-    if (!isSpecialHoldDragActive) {
+    if (!isSpecialHoldDragActive && !wasTwoFingerScroll) {
       await inputModel.sendMouse('up', MouseButtons.left);
     }
   }
 
   get onHoldDragCancel => null;
-  get onThreeFingerVerticalDragUpdate => ffi.ffiModel.isPeerAndroid
-      ? null
-      : (d) {
-          _mouseScrollIntegral += d.delta.dy / 4;
-          if (_mouseScrollIntegral > 1) {
-            inputModel.scroll(1);
-            _mouseScrollIntegral = 0;
-          } else if (_mouseScrollIntegral < -1) {
-            inputModel.scroll(-1);
-            _mouseScrollIntegral = 0;
-          }
-        };
+
+  GestureDragStartCallback? get onThreeFingerVerticalDragStart =>
+      ffi.ffiModel.isPeerAndroid
+          ? null
+          : (DragStartDetails d) {
+              _threeFingerDelta = Offset.zero;
+            };
+
+  GestureDragUpdateCallback? get onThreeFingerVerticalDragUpdate =>
+      ffi.ffiModel.isPeerAndroid
+          ? null
+          : (DragUpdateDetails d) {
+              if (!handleTouch) {
+                _threeFingerDelta += d.delta;
+                return;
+              }
+              _mouseScrollIntegral += d.delta.dy / 4;
+              if (_mouseScrollIntegral > 1) {
+                inputModel.scroll(1);
+                _mouseScrollIntegral = 0;
+              } else if (_mouseScrollIntegral < -1) {
+                inputModel.scroll(-1);
+                _mouseScrollIntegral = 0;
+              }
+            };
+
+  GestureDragEndCallback? get onThreeFingerVerticalDragEnd =>
+      ffi.ffiModel.isPeerAndroid
+          ? null
+          : (DragEndDetails d) async {
+              final delta = _threeFingerDelta;
+              _threeFingerDelta = Offset.zero;
+              if (handleTouch || isNotTouchBasedDevice()) {
+                return;
+              }
+              final direction = classifyThreeFingerSwipe(delta);
+              if (direction == ThreeFingerSwipeDirection.left) {
+                await inputModel.sendKeyChord(
+                    [PhysicalKeyboardKey.altLeft], PhysicalKeyboardKey.tab);
+              } else if (direction == ThreeFingerSwipeDirection.right) {
+                await inputModel.sendKeyChord([
+                  PhysicalKeyboardKey.altLeft,
+                  PhysicalKeyboardKey.shiftLeft,
+                ], PhysicalKeyboardKey.tab);
+              } else if (direction == ThreeFingerSwipeDirection.up) {
+                await inputModel.sendKeyChord(
+                    [PhysicalKeyboardKey.metaLeft], PhysicalKeyboardKey.tab);
+              }
+            };
 
   makeGestures(BuildContext context) {
     return <Type, GestureRecognizerFactory>{
@@ -571,7 +702,8 @@ class _RawTouchGestureDetectorRegionState
               () => DoubleFinerTapGestureRecognizer(), (instance) {
         instance
           ..onDoubleFinerTap = onDoubleFinerTap
-          ..onDoubleFinerTapDown = onDoubleFinerTapDown;
+          ..onDoubleFinerTapDown = onDoubleFinerTapDown
+          ..onThreeFingerTap = onThreeFingerTap;
       }),
       CustomTouchGestureRecognizer:
           GestureRecognizerFactoryWithHandlers<CustomTouchGestureRecognizer>(
@@ -585,7 +717,9 @@ class _RawTouchGestureDetectorRegionState
           ..onTwoFingerScaleStart = onTwoFingerScaleStart
           ..onTwoFingerScaleUpdate = onTwoFingerScaleUpdate
           ..onTwoFingerScaleEnd = onTwoFingerScaleEnd
-          ..onThreeFingerVerticalDragUpdate = onThreeFingerVerticalDragUpdate;
+          ..onThreeFingerVerticalDragStart = onThreeFingerVerticalDragStart
+          ..onThreeFingerVerticalDragUpdate = onThreeFingerVerticalDragUpdate
+          ..onThreeFingerVerticalDragEnd = onThreeFingerVerticalDragEnd;
       }),
     };
   }
