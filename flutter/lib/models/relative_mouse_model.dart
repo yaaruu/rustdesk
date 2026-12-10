@@ -70,10 +70,8 @@ class RelativeMouseModel {
         case 'onMouseDelta':
           model?._onNativeMouseDelta(args!['dx'] as int, args['dy'] as int);
         case 'onMouseButton':
-          model?.sendRelativeMouseButton({
-            'type': args!['down'] as bool ? 'mousedown' : 'mouseup',
-            'buttons': args['buttons'] as int,
-          });
+          model?._onNativeMouseButton(
+              args!['buttons'] as int, args['down'] as bool);
         case 'onMouseWheel':
           model?._onNativeMouseWheel(args!['dx'] as int, args['dy'] as int);
         case 'onCaptureLost':
@@ -97,6 +95,25 @@ class RelativeMouseModel {
       'x': '$dx',
       'y': '$dy',
     });
+  }
+
+  void _onNativeMouseButton(int buttons, bool down) {
+    if (down || enabled.value) {
+      sendRelativeMouseButton({
+        'type': down ? 'mousedown' : 'mouseup',
+        'buttons': buttons,
+      });
+      return;
+    }
+    // Released while the lock is being turned off: still send it, or the
+    // button stays down on the remote device.
+    final peerButtons = mouseButtonsToPeer(buttons);
+    if (peerButtons.isEmpty) return;
+    _sendMouseMessageToSession(
+      {'type': kMouseEventTypeUp, 'buttons': peerButtons},
+      disableRelativeOnError: false,
+      bypassKeyboardPerm: true,
+    );
   }
 
   void _onNativeMouseWheel(int dx, int dy) {
@@ -468,7 +485,11 @@ class RelativeMouseModel {
         } else if (isAndroid && capturePointer) {
           final requestId = ++_enableRequestId;
           _enableNativeRelativeMouseMode().then((success) {
-            if (_enableRequestId != requestId) return;
+            if (_enableRequestId != requestId) {
+              // Turned off or closed while Android was granting capture.
+              if (success) _disableNativeRelativeMouseMode();
+              return;
+            }
             if (success) {
               _completeEnableRelativeMouseMode();
             } else {
@@ -506,6 +527,7 @@ class RelativeMouseModel {
         }
       }
       if (isAndroid) {
+        ++_enableRequestId;
         _disableNativeRelativeMouseMode();
       }
       enabled.value = false;
@@ -1071,6 +1093,8 @@ class RelativeMouseModel {
     } else {
       _releaseCursorClip();
     }
+    // An enable still in flight must not lock the mouse after this cleanup.
+    ++_enableRequestId;
 
     _resetState();
   }

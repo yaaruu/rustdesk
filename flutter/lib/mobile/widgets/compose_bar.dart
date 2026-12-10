@@ -73,7 +73,8 @@ class _ComposeBarState extends State<ComposeBar> {
     for (final op in ops) {
       switch (op) {
         case ComposeType(:final text):
-          bind.sessionInputString(sessionId: ffi.sessionId, value: text);
+          // Sync, like inputKey below: Enter must not overtake the text.
+          bind.sessionInputStringSync(sessionId: ffi.sessionId, value: text);
         case ComposeEnterKey():
           ffi.inputModel.inputKey('VK_RETURN');
       }

@@ -34,15 +34,25 @@ class PointerCapture(private val activity: Activity, messenger: BinaryMessenger)
     private var buttons = 0
     private var wanted = false
 
+    /** The enable call, answered once Android grants capture (or not, after a timeout). */
+    private var pendingEnable: MethodChannel.Result? = null
+
     private val flush = Runnable {
         flushPosted = false
         flushMove()
     }
 
+    // Android ignores a capture request while the window has no focus; no callback follows.
+    private val enableTimeout = Runnable {
+        pendingEnable?.success(false)
+        pendingEnable = null
+        disable()
+    }
+
     init {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "enableNativeRelativeMouseMode" -> result.success(enable())
+                "enableNativeRelativeMouseMode" -> enable(result)
                 "disableNativeRelativeMouseMode" -> {
                     disable()
                     result.success(null)
@@ -54,31 +64,48 @@ class PointerCapture(private val activity: Activity, messenger: BinaryMessenger)
 
     private fun view(): View? = activity.findViewById<FlutterView>(FlutterActivity.FLUTTER_VIEW_ID)
 
-    private fun enable(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
-        val view = view() ?: return false
+    private fun enable(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return result.success(false)
+        val view = view() ?: return result.success(false)
         wanted = true
         buttons = 0
         view.setOnCapturedPointerListener { _, event -> onCaptured(event) }
+        if (view.hasPointerCapture()) return result.success(true)
+        pendingEnable?.success(false)
+        pendingEnable = result
+        handler.removeCallbacks(enableTimeout)
+        handler.postDelayed(enableTimeout, ENABLE_TIMEOUT_MS)
         view.requestFocus()
         view.requestPointerCapture()
-        return true
     }
 
     private fun disable() {
         wanted = false
+        handler.removeCallbacks(enableTimeout)
+        pendingEnable?.success(false)
+        pendingEnable = null
+        // Drop movement not sent yet; release buttons while Dart still accepts them.
+        handler.removeCallbacks(flush)
+        flushPosted = false
+        pendingDx = 0f
+        pendingDy = 0f
+        releaseButtons()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val view = view() ?: return
         view.releasePointerCapture()
         view.setOnCapturedPointerListener(null)
-        releaseButtons()
     }
 
-    /** From [Activity.onPointerCaptureChanged]: Android drops capture when the app loses focus. */
+    /** From [Activity.onPointerCaptureChanged]. Android drops capture when the app loses focus. */
     fun onCaptureChanged(hasCapture: Boolean) {
-        if (hasCapture || !wanted) return
-        wanted = false
-        releaseButtons()
+        if (hasCapture) {
+            handler.removeCallbacks(enableTimeout)
+            pendingEnable?.success(true)
+            pendingEnable = null
+            return
+        }
+        if (!wanted) return
+        disable()
         channel.invokeMethod("onCaptureLost", null)
     }
 
@@ -182,6 +209,7 @@ class PointerCapture(private val activity: Activity, messenger: BinaryMessenger)
 
     companion object {
         private const val FLUSH_MS = 8L
+        private const val ENABLE_TIMEOUT_MS = 500L
         private val FLUTTER_BUTTONS = intArrayOf(0x01, 0x02, 0x04, 0x08, 0x10)
     }
 }

@@ -196,6 +196,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   Future<void> dispose() async {
     HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
     WidgetsBinding.instance.removeObserver(this);
+    // gFFI is reused by the next session: release the mouse lock here, not in
+    // gFFI.close(), whose relative-mouse cleanup only runs once per FFI.
+    if (inputModel.relativeMouseMode.value) inputModel.setMouseLock(false);
     // Close the session up-front. `gFFI.close()` below only calls `sessionClose`
     // after several awaits (canvas save, image update, the `enable_soft_keyboard`
     // platform call), so if the app is backgrounded while this page is disposing,
@@ -584,9 +587,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                 onPressed: () => setState(
                                     () => _showGestureHelp = !_showGestureHelp),
                               ),
-                              // Mouse lock, offered once a physical mouse was used.
+                              // Mouse lock, offered once a physical mouse was used
+                              // (and kept while locked: a touch clears isPhysicalMouse).
                               if (isAndroid &&
-                                  inputModel.isPhysicalMouse.value &&
+                                  (inputModel.isPhysicalMouse.value ||
+                                      inputModel.relativeMouseMode.value) &&
                                   inputModel.isRelativeMouseModeSupported)
                                 IconButton(
                                   color: Colors.white,

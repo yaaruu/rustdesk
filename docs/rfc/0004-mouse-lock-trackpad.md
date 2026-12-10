@@ -1,48 +1,43 @@
 # RFC 0004: Physical mouse lock and trackpad gestures
 
-Status: Draft · Platform: Android (API 26+ for mouse lock)
+Status: Implemented, not yet checked with a physical mouse · Platform: Android (API 26+ for mouse lock)
 
 ## Problem
 
-1. **No mouse lock on Android.** With a Bluetooth/USB mouse connected to the phone, the Android cursor stops at the screen edges and moves in absolute positions. Games and 3D apps on the PC need raw relative movement (mouse-look). The client already has a relative mouse mode, but `RelativeMouseModel.isSupported` is desktop-only (`flutter/lib/models/relative_mouse_model.dart`, around line 239: `if (!isDesktop || ...) return false`).
-2. **Trackpad mode is basic.** `touchMode` + `flutter/lib/mobile/widgets/floating_mouse.dart` already move the cursor relatively, but movement has no acceleration curve and few gestures.
+1. **No mouse lock on Android.** With a Bluetooth/USB mouse connected to the phone, the Android cursor stops at the screen edges and moves in absolute positions. Games and 3D apps on the PC need raw relative movement (mouse-look). Upstream relative mouse mode is desktop-only.
+2. **Trackpad mode is basic.** In mouse mode the phone screen is a trackpad, but movement has no acceleration curve and few gestures.
 
-## Proposal
+## Part A: mouse lock with Android pointer capture
 
-### Part A: mouse lock with Android pointer capture
+Android lets an app take the mouse: `View.requestPointerCapture()`. While captured, the system cursor is hidden, the mouse has no screen edges, and raw relative movement goes to the view's `OnCapturedPointerListener` instead of Flutter.
 
-Android lets an app take the mouse: `View.requestPointerCapture()`. While captured, the system cursor is hidden and the app receives raw relative movement in `View.onCapturedPointerEvent` (`MotionEvent.AXIS_RELATIVE_X/Y`), with no screen edges.
+- `PointerCapture.kt` (created in `MainActivity.configureFlutterEngine`) serves the channel `org.rustdesk.rustdesk/host`, the same channel and method names macOS uses for its native relative mouse mode, so `RelativeMouseModel` drives both:
+  - `enableNativeRelativeMouseMode` / `disableNativeRelativeMouseMode` request and release capture on the Flutter view.
+  - Movement is summed and sent as `onMouseDelta {dx, dy}` at most every 8 ms (a 1000 Hz mouse would flood the channel); the sub-pixel remainder is kept.
+  - Buttons go as `onMouseButton {buttons, down}`, one per changed button (Flutter button bits), after any pending movement. Wheel goes as `onMouseWheel {dx, dy}` (±1 per notch, the direction convention of `InputModel`'s wheel path).
+  - `Activity.onPointerCaptureChanged(false)` while locked: buttons still down are released, then `onCaptureLost`.
+- `RelativeMouseModel`: the native path is enabled on Android when `setRelativeMouseMode(true, capturePointer: true)` is called (`InputModel.setMouseLock`). Without `capturePointer`, mobile relative mode still serves the virtual joystick as upstream. Capture lost → relative mode off, toast "Mouse released".
+- UI: a lock button in the session bar, shown once a physical mouse was used (`isPhysicalMouse`). Back can't be captured: while locked it releases the lock instead of closing the session. The desktop exit shortcut (Ctrl+Alt on Windows hosts) still works.
 
-Kotlin (`flutter/android/app/src/main/kotlin/.../MainActivity.kt`, or a new `PointerCapture.kt` next to it):
-- Method channel `pointer_capture` with `enable` / `disable`.
-- `enable`: `flutterView.requestPointerCapture()`; set an `OnCapturedPointerListener` on the Flutter view.
-- Captured events go to Dart through an event channel as batches: `{dx, dy, buttons, scroll}`. Sum movement per frame (16 ms) to avoid one message per mouse report at 1000 Hz.
-- Report `onPointerCaptureChange(false)` to Dart (Android releases capture when the app loses focus).
+## Part B: trackpad gestures and acceleration
 
-Dart:
-- `RelativeMouseModel.isSupported`: also true on Android API 26+ when a physical mouse is connected (check `InputDevice` sources through the same channel).
-- On Android, relative mode uses the event channel's deltas and sends them through the same relative move message the desktop path sends. No protocol change.
-- Buttons and wheel from captured events go through the existing mouse button/scroll calls.
-- Toggle: a button in the session toolbar, and a key on the key bar. Exit with the same shortcut desktop uses (check `relative_mouse_model.dart` for the current combo), and also with the phone's Back button, which can't be captured.
-- When capture is lost (app switch, notification shade), turn relative mode off and show "Mouse released".
-
-### Part B: trackpad gestures and acceleration
-
-In `floating_mouse.dart` / the touch-mode gesture handling:
+Mouse mode only (`touchMode` off); touch mode is unchanged. Implemented in `remote_input.dart` and `gestures.dart`.
 
 | Gesture | Action |
 |---|---|
-| One finger move | Move cursor (relative) |
+| One finger move | Move cursor (relative), accelerated |
 | Tap | Left click |
 | Two-finger tap | Right click |
 | Three-finger tap | Middle click |
-| Tap then drag | Drag (left button held) |
-| Two-finger move | Scroll; horizontal too |
-| Three-finger swipe left/right | Alt+Tab / Alt+Shift+Tab |
+| Double tap and move | Drag (left button held) |
+| Two-finger move | Scroll, vertical and horizontal |
+| Three-finger swipe left / right | Alt+Tab / Alt+Shift+Tab |
 | Three-finger swipe up | Win+Tab (task view) |
 
-- Acceleration: speed-based curve (slow movement = precise, fast = covers the screen), with a sensitivity slider. Values tuned by trying them, starting from a gain of 1.0 below 5 px/frame rising to 3.0 above 40 px/frame.
-- Check gestures the client already uses (`gesture_help.dart`) and keep the existing ones that don't conflict, so current users aren't surprised; update `gesture_help.dart` to show the new table.
+- Acceleration (`trackpad_accel.dart`): gain 1.0 below 5 px per 16 ms, smoothstep to 3.0 at 40 px per 16 ms, times a sensitivity of 0.5–2.0. Speed uses the real time between touch samples (phones report up to 240 Hz).
+- Sensitivity: slider in the gesture help panel, stored per peer (`trackpad-sensitivity`).
+- Chords are sent with `InputModel.sendKeyChord` (map mode HID events; legacy names for Android peers).
+- Changed from upstream mouse mode: two fingers used to always zoom/pan the local view; now the first movement decides: spreading/pinching zooms (when the canvas isn't locked), moving together scrolls. Three-finger vertical drag used to scroll; three fingers now swipe for the chords above.
 
 ## Not changed
 
@@ -50,19 +45,15 @@ Protocol, host. Relative mouse moves are already handled by the host.
 
 ## Risks
 
-- Some phones' Flutter view may not keep focus needed for pointer capture when an overlay is shown; capture must be requested on the view that has focus.
-- Mouse report rate: batching per frame is required, or the platform channel becomes the bottleneck.
-- Samsung DeX and Android desktop modes may behave differently; test one Samsung phone.
+- Some phones' Flutter view may not keep the focus pointer capture needs when an overlay is shown.
+- Samsung DeX and Android desktop modes may behave differently.
 
 ## Tests
 
+- `flutter/test/trackpad_accel_test.dart`: gain floor, cap, monotonic curve, sensitivity scaling, swipe classification.
 - Manual, phone + Bluetooth mouse, Windows host:
   1. Turn mouse lock on; move the mouse far right repeatedly → PC cursor keeps moving (no edge stop); phone cursor hidden.
   2. In a 3D game or Blender viewport: mouse-look works smoothly.
-  3. Pull the notification shade → lock released, message shown; turn on again works.
+  3. Pull the notification shade → lock released, message shown; turning it on again works.
   4. Back button exits mouse lock.
-- Manual, trackpad: every gesture in the table works; existing gestures still work.
-
-## Done when
-
-Manual checks pass on two different Android phones (one Samsung).
+- Manual, trackpad: every gesture in the table works.

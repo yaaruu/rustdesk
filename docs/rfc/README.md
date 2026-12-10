@@ -11,6 +11,7 @@ Based on upstream `51f94394` (2026-11-23).
 | [0003](0003-full-keyboard.md) | App-drawn AOSP-style keyboard that sends real key presses (its tool row covers most of 0002) | Dart | No |
 | [0004](0004-mouse-lock-trackpad.md) | Physical mouse lock and trackpad gestures | Dart + Kotlin | No |
 | [0005](0005-video-latency.md) | Video latency and frame rate | Rust | Yes |
+| [0006](0006-sync-input-ffi.md) | Synchronous FFI for key and mouse events; Android library built in fork CI | Rust + Dart | No |
 
 Order: 0001 → 0002 → 0003 → 0004 → 0005. 0001–0003 work against the official RustDesk host, so they can ship before any host is rebuilt.
 
