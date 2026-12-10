@@ -28,7 +28,9 @@ jobs:
     needs: [generate-bridge]
     runs-on: ubuntu-24.04
     env:
-      TARGET: aarch64-linux-android
+      # Not "TARGET": the cc/bindgen build scripts read that name and a job-wide
+      # value leaks into host-side builds (hwcodec bindgen then uses /usr/include).
+      RUST_TARGET: aarch64-linux-android
     steps:
       - name: Free Disk Space (Ubuntu)
         uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
@@ -94,19 +96,19 @@ jobs:
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           prefix-key: rustdesk-lib-cache-android
-          key: ${{ env.TARGET }}
+          key: ${{ env.RUST_TARGET }}
 
       - name: Build rustdesk lib
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          rustup target add ${{ env.TARGET }}
+          rustup target add ${{ env.RUST_TARGET }}
           cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
           ./flutter/ndk_arm64.sh
 
       - name: Upload Rustdesk library
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: librustdesk.so.${{ env.TARGET }}
-          path: ./target/${{ env.TARGET }}/release/liblibrustdesk.so
+          name: librustdesk.so.${{ env.RUST_TARGET }}
+          path: ./target/${{ env.RUST_TARGET }}/release/liblibrustdesk.so
