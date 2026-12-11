@@ -383,6 +383,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     });
   }
 
+  /// Mouse lock (relative movement for games): touch trackpad (mouse mode)
+  /// or a physical mouse. Reads Rx values, so callers inside Obx rebuild.
+  bool get _mouseLockAvailable =>
+      isAndroid &&
+      inputModel.isRelativeMouseModeSupported &&
+      (!gFFI.ffiModel.touchMode ||
+          inputModel.isPhysicalMouse.value ||
+          inputModel.relativeMouseMode.value);
+
   void _setSoftKeyboardVisible(bool visible) {
     if (_showSoftKeyboard == visible) return;
     setState(() => _showSoftKeyboard = visible);
@@ -512,11 +521,18 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             // Outside the remote view's gesture region, so key touches never
             // reach the remote screen.
             if (_showSoftKeyboard)
-              SoftKeyboard(
-                sender: _softKeySender,
-                onHide: () => _setSoftKeyboardVisible(false),
-                onPhoneKeyboard: () => _setPhoneKeyboard(true),
-              ),
+              Obx(() => SoftKeyboard(
+                    sender: _softKeySender,
+                    onHide: () => _setSoftKeyboardVisible(false),
+                    onPhoneKeyboard: () => _setPhoneKeyboard(true),
+                    // The session bar is hidden under the keyboard: its lock
+                    // button moves into the keyboard's top bar.
+                    mouseLocked: _mouseLockAvailable
+                        ? inputModel.relativeMouseMode.value
+                        : null,
+                    onToggleMouseLock: () => inputModel
+                        .setMouseLock(!inputModel.relativeMouseMode.value),
+                  )),
           ])),
     );
   }
@@ -595,13 +611,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                 onPressed: () => setState(
                                     () => _showGestureHelp = !_showGestureHelp),
                               ),
-                              // Mouse lock: relative movement for games. Touch
-                              // trackpad (mouse mode) or a physical mouse.
-                              if (isAndroid &&
-                                  inputModel.isRelativeMouseModeSupported &&
-                                  (!gFFI.ffiModel.touchMode ||
-                                      inputModel.isPhysicalMouse.value ||
-                                      inputModel.relativeMouseMode.value))
+                              if (_mouseLockAvailable)
                                 IconButton(
                                   color: Colors.white,
                                   icon: Icon(inputModel.relativeMouseMode.value

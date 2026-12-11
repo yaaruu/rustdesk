@@ -19,6 +19,8 @@ class SoftKeyboard extends StatefulWidget {
     required this.sender,
     required this.onHide,
     required this.onPhoneKeyboard,
+    this.mouseLocked,
+    this.onToggleMouseLock,
   });
 
   final SoftKeySender sender;
@@ -26,6 +28,10 @@ class SoftKeyboard extends StatefulWidget {
 
   /// Switches to the phone's own keyboard with the compose bar.
   final VoidCallback onPhoneKeyboard;
+
+  /// Mouse lock state shown on the top bar's lock key; null hides the key.
+  final bool? mouseLocked;
+  final VoidCallback? onToggleMouseLock;
 
   /// Height the keyboard takes at the bottom of the screen, safe area included.
   static double heightFor(MediaQueryData mq) =>
@@ -53,7 +59,7 @@ class _Mod {
   bool get active => state != _ModState.off || holders > 0;
 }
 
-enum _Extra { phoneKeyboard, hide }
+enum _Extra { mouseLock, phoneKeyboard, hide }
 
 class _Box {
   _Box(this.rect, {required this.bar, this.spec, this.extra});
@@ -111,6 +117,16 @@ class _SoftKeyboardState extends State<SoftKeyboard>
   }
 
   @override
+  void didUpdateWidget(SoftKeyboard old) {
+    super.didUpdateWidget(old);
+    // The lock key appears or goes: lay the top bar out again.
+    if ((old.mouseLocked == null) != (widget.mouseLocked == null)) {
+      _laidOut = Size.zero;
+    }
+    if (old.mouseLocked != widget.mouseLocked) _redraw();
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _releaseEverything();
@@ -145,7 +161,12 @@ class _SoftKeyboardState extends State<SoftKeyboard>
     _laidOut = size;
     final rows = <({List<Object> keys, double padL, double padR, bool bar})>[
       (
-        keys: <Object>[...topBar, _Extra.phoneKeyboard, _Extra.hide],
+        keys: <Object>[
+          ...topBar,
+          if (widget.mouseLocked != null) _Extra.mouseLock,
+          _Extra.phoneKeyboard,
+          _Extra.hide,
+        ],
         padL: 0,
         padR: 0,
         bar: true
@@ -326,9 +347,17 @@ class _SoftKeyboardState extends State<SoftKeyboard>
     t.timer?.cancel();
     final spec = t.box.spec;
     if (spec == null) {
-      if (!cancelled) {
-        _releaseEverything();
-        t.box.extra == _Extra.hide ? widget.onHide() : widget.onPhoneKeyboard();
+      if (cancelled) return;
+      switch (t.box.extra!) {
+        case _Extra.mouseLock:
+          widget.onToggleMouseLock?.call();
+          _redraw();
+        case _Extra.phoneKeyboard:
+          _releaseEverything();
+          widget.onPhoneKeyboard();
+        case _Extra.hide:
+          _releaseEverything();
+          widget.onHide();
       }
       return;
     }
@@ -410,6 +439,20 @@ class _KeyboardPainter extends CustomPainter {
         )..layout();
       });
 
+  TextPainter _icon(IconData icon, double size, Color color) =>
+      _texts.putIfAbsent('icon:${icon.codePoint}|$size|$color', () {
+        return TextPainter(
+          text: TextSpan(
+              text: String.fromCharCode(icon.codePoint),
+              style: TextStyle(
+                  fontSize: size,
+                  color: color,
+                  fontFamily: icon.fontFamily,
+                  package: icon.fontPackage)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+      });
+
   String _shown(KeySpec spec) {
     if (spec.kind == KeyKind.shift) {
       return s._mods[Hid.shiftLeft]!.state == _ModState.locked ? '⇪' : '⇧';
@@ -435,7 +478,8 @@ class _KeyboardPainter extends CustomPainter {
       final isChar = spec?.kind == KeyKind.char;
       fill.color = pressed.contains(b)
           ? _pressed
-          : mod != null && mod.active
+          : (mod != null && mod.active) ||
+                  (b.extra == _Extra.mouseLock && s.widget.mouseLocked == true)
               ? const Color(0x598AB4F8)
               : isChar && !b.bar
                   ? _key
@@ -445,6 +489,14 @@ class _KeyboardPainter extends CustomPainter {
         canvas.drawRect(
             Rect.fromLTWH(r.left + 8, r.bottom - 4, r.width - 16, 2),
             Paint()..color = _accent);
+      }
+      if (b.extra == _Extra.mouseLock) {
+        final ip = _icon(
+            s.widget.mouseLocked == true ? Icons.lock : Icons.lock_open,
+            rowH * 0.42,
+            _text);
+        ip.paint(canvas, b.rect.center - Offset(ip.width / 2, ip.height / 2));
+        continue;
       }
       final text = spec != null
           ? _shown(spec)

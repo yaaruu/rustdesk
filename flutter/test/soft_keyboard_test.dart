@@ -26,6 +26,10 @@ class _Harness {
   var hidden = false;
   var phone = false;
 
+  /// null: no lock key, as when the mouse lock isn't available.
+  bool? locked;
+  var lockToggles = 0;
+
   Future<void> pump(WidgetTester tester) async {
     tester.view.physicalSize = const Size(_w, _h);
     tester.view.devicePixelRatio = 1;
@@ -34,10 +38,17 @@ class _Harness {
       home: Scaffold(
         body: Column(children: [
           const Expanded(child: SizedBox()),
-          SoftKeyboard(
-            sender: sender,
-            onHide: () => hidden = true,
-            onPhoneKeyboard: () => phone = true,
+          StatefulBuilder(
+            builder: (context, setState) => SoftKeyboard(
+              sender: sender,
+              onHide: () => hidden = true,
+              onPhoneKeyboard: () => phone = true,
+              mouseLocked: locked,
+              onToggleMouseLock: () => setState(() {
+                lockToggles++;
+                locked = !locked!;
+              }),
+            ),
           ),
         ]),
       ),
@@ -225,5 +236,26 @@ void main() {
     await _tap(tester, _top(7));
     expect(h.hidden, isTrue);
     expect(h.events, isEmpty);
+  });
+
+  testWidgets('lock key in the top bar toggles the mouse lock', (tester) async {
+    final h = _Harness()..locked = false;
+    await h.pump(tester);
+    // Top bar with the lock key: Esc Tab Home End Del Fn 🔒 ⌨ ▾ (9 keys).
+    Offset top9(int i) =>
+        Offset((i + 0.5) * _w / 9, _h - _kbH + _barH / 2);
+    // Held W stays down across the lock toggle (lock while walking).
+    final w = await tester.startGesture(_letter('w'), pointer: 1);
+    await tester.pump();
+    await _tap(tester, top9(6));
+    expect(h.lockToggles, 1);
+    expect(h.locked, isTrue);
+    expect(h.events, ['+1a']);
+    await w.up();
+    await _tap(tester, top9(6));
+    expect(h.locked, isFalse);
+    // Phone-keyboard key moved one place right and still works.
+    await _tap(tester, top9(7));
+    expect(h.phone, isTrue);
   });
 }
